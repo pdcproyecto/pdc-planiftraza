@@ -3255,11 +3255,11 @@ async function applySlide5() {
   document.getElementById('g5-pl-title').textContent = 'Estado de Resultados Acumulado · ' + mesNom + ' ' + anio;
 
   // Fetch datos de costos (endpoint público)
-  let rows = [], itemSums = {}, ppto = {}, pptoRates = {}, cultivoResumen = {};
+  let rows = [], itemSums = {}, ppto = {}, pptoRates = {}, cultivoResumen = {}, pptoCultivo = {};
   try {
     const r = await fetch(GAS_URL + '?visor=costos&anio=' + anio + '&mes=' + mes);
     const j = await r.json();
-    if (j.ok) { rows = j.data || []; itemSums = j.itemSums || {}; ppto = j.ppto || {}; pptoRates = j.pptoItemRates || {}; cultivoResumen = j.cultivoResumen || {}; }
+    if (j.ok) { rows = j.data || []; itemSums = j.itemSums || {}; ppto = j.ppto || {}; pptoRates = j.pptoItemRates || {}; cultivoResumen = j.cultivoResumen || {}; pptoCultivo = j.pptoCultivo || {}; }
   } catch(e) {
     document.getElementById('g5-pl-body').innerHTML = '<tr><td colspan="6" style="color:#c62828;text-align:center;padding:12px">Error al cargar datos: ' + e.message + '</td></tr>';
     return;
@@ -3426,13 +3426,16 @@ async function applySlide5() {
   const avance = pptoVenta > 0 ? (acumV / pptoVenta * 100).toFixed(1) + '%' : '—';
   const avCol  = pptoVenta > 0 ? (acumV >= pptoVenta ? '#1b7e30' : '#c62828') : '#555';
   const cultivoSubRows = Object.keys(cultivoResumen).sort().map(cult => {
-    const cv = cultivoResumen[cult];
+    const cv  = cultivoResumen[cult];
+    const cp  = pptoCultivo[cult] || {};
+    const pvU = cp.venta ? usd(cp.venta) : '—';
+    const pvK = cp.kg    ? Math.round(cp.kg).toLocaleString('es-PE') + ' kg' : '—';
     return `<tr style="background:#fafff7">
       <td style="padding:2px 5px 2px 14px;font-size:9px;color:#555"><span style="color:#aaa">↳</span> ${cult}</td>
       <td style="padding:2px 5px;font-size:9px;text-align:right;color:#555">${usd(cv.venta)}</td>
       <td style="padding:2px 5px;font-size:9px;text-align:right;color:#777">${Math.round(cv.kg).toLocaleString('es-PE')} kg</td>
-      <td style="padding:2px 5px;font-size:9px;text-align:right;color:#aaa">—</td>
-      <td style="padding:2px 5px;font-size:9px;text-align:right;color:#aaa">—</td>
+      <td style="padding:2px 5px;font-size:9px;text-align:right;color:#1565c0">${pvU}</td>
+      <td style="padding:2px 5px;font-size:9px;text-align:right;color:#555">${pvK}</td>
       <td style="padding:2px 5px;font-size:9px;text-align:right;color:#aaa">—</td>
     </tr>`;
   }).join('');
@@ -4093,12 +4096,24 @@ async function applySlide10() {
       const p  = fs.reduce((s,f)=>s+Number(f.nro_personas_proy||0),0);
       return p > 0 ? c/p : null;
     })();
+    // Helper: recupera kg_planta retrocalculando desde la primera área con costo_kg > 0
+    // (todas las áreas comparten el mismo kg_planta, el GAS no lo devuelve por área)
+    const deriveKg = (ctField, ckField) => rows.reduce((kg, r) => {
+      if (kg > 0) return kg;
+      const ct = Number((r[ctField]||{})[ctField.includes('dia')?'costo_total':ctField.includes('sem')?'costo_total':'costo_total'])||0;
+      const ck = Number((r[ctField]||{})[ckField])||0;
+      return ck > 0 ? ct / ck : 0;
+    }, 0);
+    // $/kg del TOTAL = sum(costo_total) / kg_planta (mismo denominador para todas las áreas)
+    const dKg = rows.reduce((kg,r) => { if(kg>0) return kg; const ct=Number(r.dia&&r.dia.costo_total)||0, ck=Number(r.dia&&r.dia.costo_kg)||0; return ck>0?ct/ck:0; },0);
+    const sKg = rows.reduce((kg,r) => { if(kg>0) return kg; const ct=Number(r.sem&&r.sem.costo_total)||0, ck=Number(r.sem&&r.sem.costo_kg)||0; return ck>0?ct/ck:0; },0);
+    const mKg = rows.reduce((kg,r) => { if(kg>0) return kg; const ct=Number(r.mes&&r.mes.costo_total)||0, ck=Number(r.mes&&r.mes.costo_kg)||0; return ck>0?ct/ck:0; },0);
     const totDP = rows.reduce((s,r)=>s+Number(r.dia&&r.dia.nro_personas||0),0);
-    const totDK = rows.reduce((s,r)=>s+Number(r.dia&&r.dia.costo_total||0),0) / Math.max(rows.reduce((s,r)=>s+Number(r.dia&&r.dia.kg||0),0), 1) || 0;
+    const totDK = dKg > 0 ? rows.reduce((s,r)=>s+Number(r.dia&&r.dia.costo_total||0),0) / dKg : 0;
     const totSP = rows.reduce((s,r)=>s+Number(r.sem&&r.sem.nro_personas_max||0),0);
-    const totSK = rows.reduce((s,r)=>s+Number(r.sem&&r.sem.costo_total||0),0) / Math.max(rows.reduce((s,r)=>s+Number(r.sem&&r.sem.kg||0),0), 1) || 0;
+    const totSK = sKg > 0 ? rows.reduce((s,r)=>s+Number(r.sem&&r.sem.costo_total||0),0) / sKg : 0;
     const totMP = rows.reduce((s,r)=>s+Number(r.mes&&r.mes.nro_personas_max||0),0);
-    const totMK = rows.reduce((s,r)=>s+Number(r.mes&&r.mes.costo_total||0),0) / Math.max(rows.reduce((s,r)=>s+Number(r.mes&&r.mes.kg||0),0), 1) || 0;
+    const totMK = mKg > 0 ? rows.reduce((s,r)=>s+Number(r.mes&&r.mes.costo_total||0),0) / mKg : 0;
 
     const totCell = (val, ref, lowerIsBetter, fmt, sep) => {
       const col = _cmp(val, ref, lowerIsBetter);
