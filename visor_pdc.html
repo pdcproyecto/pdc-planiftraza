@@ -3431,13 +3431,14 @@ async function applySlide5() {
   // Tabla 1: Venta
   const avance = pptoVenta > 0 ? (acumV / pptoVenta * 100).toFixed(1) + '%' : '—';
   const avCol  = pptoVenta > 0 ? (acumV >= pptoVenta ? '#1b7e30' : '#c62828') : '#555';
-  const cultivoSubRows = Object.keys(cultivoResumen).sort().map(cult => {
-    const cv  = cultivoResumen[cult];
-    const cp  = pptoCultivo[cult] || {};
+  const cultivoSubRows = Object.keys(cultivoResumen).sort().map(cKey => {
+    const cv  = cultivoResumen[cKey];
+    const cp  = pptoCultivo[cKey] || {};
+    const nombre = cv.nombre || cKey; // nombre con tilde original
     const pvU = cp.venta ? usd(cp.venta) : '—';
     const pvK = cp.kg    ? Math.round(cp.kg).toLocaleString('es-PE') + ' kg' : '—';
     return `<tr style="background:#fafff7">
-      <td style="padding:2px 5px 2px 14px;font-size:9px;color:#555"><span style="color:#aaa">↳</span> ${cult}</td>
+      <td style="padding:2px 5px 2px 14px;font-size:9px;color:#555"><span style="color:#aaa">↳</span> ${nombre}</td>
       <td style="padding:2px 5px;font-size:9px;text-align:right;color:#555">${usd(cv.venta)}</td>
       <td style="padding:2px 5px;font-size:9px;text-align:right;color:#777">${Math.round(cv.kg).toLocaleString('es-PE')} kg</td>
       <td style="padding:2px 5px;font-size:9px;text-align:right;color:#1565c0">${pvU}</td>
