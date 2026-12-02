@@ -250,7 +250,7 @@
 
 <!-- ── CONFIG ─────────────────────────────────────────── -->
 <script>
-  const GAS_URL = 'https://script.google.com/macros/s/AKfycbyRI9S-qVkN6JwUqnvyKXyu0XxtHF1kdhw3BTwH32vcKTR6ybGGlXiTTpup2Ws2Af9w/exec';
+  const GAS_URL = 'https://script.google.com/macros/s/AKfycbwK2a-be7_CZF2ih-qtQikIFrj_T456bmCtFCgIiYWVcpJOc5q_Bu6Lh5GsyTcZKxVz/exec';
 </script>
 
 <!-- Overlay -->
@@ -3254,12 +3254,17 @@ async function applySlide5() {
   document.getElementById('g5-title').textContent    = 'Resumen Mensual de Costos — ' + mesNom + ' ' + anio;
   document.getElementById('g5-pl-title').textContent = 'Estado de Resultados Acumulado · ' + mesNom + ' ' + anio;
 
-  // Fetch datos de costos (endpoint público)
-  let rows = [], itemSums = {}, ppto = {}, pptoRates = {}, cultivoResumen = {}, pptoCultivo = {};
+  // Fetch datos de costos (endpoint público) + Forecast Anual
+  let rows = [], itemSums = {}, ppto = {}, cultivoResumen = {}, pptoCultivo = {}, fcObjetivos = null;
   try {
-    const r = await fetch(GAS_URL + '?visor=costos&anio=' + anio + '&mes=' + mes);
-    const j = await r.json();
-    if (j.ok) { rows = j.data || []; itemSums = j.itemSums || {}; ppto = j.ppto || {}; pptoRates = j.pptoItemRates || {}; cultivoResumen = j.cultivoResumen || {}; pptoCultivo = j.pptoCultivo || {}; }
+    const [rc, rfc] = await Promise.all([
+      fetch(GAS_URL + '?visor=costos&anio=' + anio + '&mes=' + mes),
+      fetch(GAS_URL + '?visor=forecastObjetivos&anio=' + anio + '&mes=' + mes)
+    ]);
+    const jc  = await rc.json();
+    const jfc = await rfc.json();
+    if (jc.ok)  { rows = jc.data || []; itemSums = jc.itemSums || {}; ppto = jc.ppto || {}; cultivoResumen = jc.cultivoResumen || {}; pptoCultivo = jc.pptoCultivo || {}; }
+    if (jfc.ok) { fcObjetivos = jfc.data; }
   } catch(e) {
     document.getElementById('g5-pl-body').innerHTML = '<tr><td colspan="6" style="color:#c62828;text-align:center;padding:12px">Error al cargar datos: ' + e.message + '</td></tr>';
     return;
@@ -3396,13 +3401,14 @@ async function applySlide5() {
   const pptoGF     = ppto.gastos  || 0;
   const pptoUB     = pptoVenta - pptoCDir - pptoCInd;
   const pptoUO     = pptoUB   - pptoGF;
-  // $/kg forecast: items ratio_kg ya vienen en $/kg desde pptoItemRates
-  const fcKgMod1   = pptoRates[1]  || 0;
-  const fcKgMod2   = pptoRates[10] || 0;
-  const fcKgMoiv   = pptoRates[22] || 0;
-  const fcKgDir    = pptoKg > 0 ? pptoCDir  / pptoKg : 0;
-  const fcKgInd    = pptoKg > 0 ? pptoCInd  / pptoKg : 0;
-  const fcKgGF     = pptoKg > 0 ? pptoGF    / pptoKg : 0;
+  // $/kg forecast: desde Forecast Anual (fc2__resumen_mensual)
+  const _fcKg    = fcObjetivos ? (fcObjetivos.kg_total || 0) : 0;
+  const fcKgMod1 = (_fcKg > 0 && fcObjetivos) ? ((fcObjetivos.mod1  && fcObjetivos.mod1.total  || 0) / _fcKg) : 0;
+  const fcKgMod2 = (_fcKg > 0 && fcObjetivos) ? ((fcObjetivos.mod2  && fcObjetivos.mod2.total  || 0) / _fcKg) : 0;
+  const fcKgMoiv = (_fcKg > 0 && fcObjetivos) ? ((fcObjetivos.moiv  && fcObjetivos.moiv.total  || 0) / _fcKg) : 0;
+  const fcKgDir  = (_fcKg > 0 && fcObjetivos) ? ((fcObjetivos.cd    && fcObjetivos.cd.total    || 0) / _fcKg) : (pptoKg > 0 ? pptoCDir / pptoKg : 0);
+  const fcKgInd  = (_fcKg > 0 && fcObjetivos) ? ((fcObjetivos.ci    && fcObjetivos.ci.total    || 0) / _fcKg) : (pptoKg > 0 ? pptoCInd / pptoKg : 0);
+  const fcKgGF   = (_fcKg > 0 && fcObjetivos) ? ((fcObjetivos.gastos && fcObjetivos.gastos.total || 0) / _fcKg) : (pptoKg > 0 ? pptoGF / pptoKg : 0);
   const lastActive = active.length > 0 ? String(active[active.length-1].fecha).substring(0,10) : '—';
   document.getElementById('g5-pl-title').textContent = `Estado de Resultados — al ${lastActive}`;
 
@@ -3991,12 +3997,12 @@ async function applySlide10() {
   try {
     const [r1, r2] = await Promise.all([
       fetch(`${GAS_URL}?visor=indirectos&anio=${anio}&mes=${mes}&fecha=${fechaSel}`),
-      fetch(`${GAS_URL}?visor=forecastAreas&anio=${anio}&mes=${mes}`)
+      fetch(`${GAS_URL}?visor=forecastObjetivos&anio=${anio}&mes=${mes}`)
     ]);
     const j1 = await r1.json();
     const j2 = await r2.json();
     if (j1.ok) seg  = j1.data  || [];
-    if (j2.ok) fcst = j2.data  || [];
+    if (j2.ok) fcst = j2.areas || [];
   } catch(e) {
     ['modii','moiv'].forEach(k => {
       document.getElementById('g10-body-'+k).innerHTML =
