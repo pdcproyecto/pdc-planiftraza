@@ -4023,37 +4023,30 @@ const InformeUNLib = {
   _etqRes(R) { return R.esRango ? 'RESULTADO DEL PERÍODO' : 'RESULTADO DEL MES'; },
 
   // ── Modelo de filas (compartido por portal, Excel y PDF) ──
-  // kind: num | venta | sub | dir | aporte | ratio | hdr
+  // kind: num | venta | sub | dir | aporte | ratio   (k/tk: US$/kg exportable, a la derecha del monto)
   rowsUN(R) {
     const cols = R.orden, M = R.mensual;
     const sum = fn => cols.reduce((s, c) => s + fn(M[c]), 0);
+    const rat = (a, b) => b > 0 ? a / b : null;
+    const kgF = m => m.kg_exp;
     const rows = [];
-    const add = (lbl, fn, kind, fmt, indent) => rows.push({ lbl, v: cols.map(c => fn(M[c])), t: sum(fn), kind, fmt: fmt || 'usd', indent: !!indent });
+    // k / tk = US$ por kg exportable (columna a la derecha del monto); solo si pk
+    const add = (lbl, fn, kind, fmt, indent, pk) => rows.push({ lbl, v: cols.map(c => fn(M[c])), t: sum(fn), kind, fmt: fmt || 'usd', indent: !!indent,
+      k: pk ? cols.map(c => rat(fn(M[c]), M[c].kg_exp)) : null, tk: pk ? rat(sum(fn), sum(kgF)) : null });
+    const addPct = (lbl, fnA, fnB) => rows.push({ lbl, v: cols.map(c => rat(fnA(M[c]), fnB(M[c]))), t: rat(sum(fnA), sum(fnB)), kind: 'ratio', fmt: 'pct', indent: true, k: null, tk: null });
     const dirFn = m => m.mod_plan + m.mod_alim + m.mod_trans + m.matTot + (m.alq || 0);
     add('Kg procesados', m => m.kg_proc, 'num', 'kg');
     add('Kg exportables', m => m.kg_exp, 'num', 'kg');
-    add('Venta', m => m.venta, 'venta');
-    add('(−) MOD I — Planilla', m => m.mod_plan, 'sub', 'usd', true);
-    add('(−) MOD I — Alimentación', m => m.mod_alim, 'sub', 'usd', true);
-    add('(−) MOD I — Transporte', m => m.mod_trans, 'sub', 'usd', true);
-    this._GRUPOS_MAT.forEach(([g, l]) => add('(−) ' + l, m => (m.mats && m.mats[g]) || 0, 'sub', 'usd', true));
-    if (R.conAlq) add('(−) Alquiler de equipos (por cultivo)', m => m.alq || 0, 'sub', 'usd', true);
-    add('Total costos directos atribuibles', dirFn, 'dir');
-    add('= APORTE (cubre indirectos y gastos)', m => m.aporte, 'aporte');
-    const rat = (a, b) => b > 0 ? a / b : null;
-    const addRatio = (lbl, fnA, fnB, fmt) => rows.push({ lbl, v: cols.map(c => rat(fnA(M[c]), fnB(M[c]))), t: rat(sum(fnA), sum(fnB)), kind: 'ratio', fmt, indent: true });
-    addRatio('Aporte por kg exportable (US$/kg)', m => m.aporte, m => m.kg_exp, 'usdkg');
-    addRatio('Aporte % de venta', m => m.aporte, m => m.venta, 'pct');
-    // Costos directos por kg exportable
-    rows.push({ lbl: 'Costos directos atribuibles por kg exportable (US$/kg)', v: cols.map(() => null), t: null, kind: 'hdr', fmt: 'usdkg' });
-    const kgF = m => m.kg_exp;
-    addRatio('MOD I — Planilla', m => m.mod_plan, kgF, 'usdkg');
-    addRatio('MOD I — Alimentación', m => m.mod_alim, kgF, 'usdkg');
-    addRatio('MOD I — Transporte', m => m.mod_trans, kgF, 'usdkg');
-    this._GRUPOS_MAT.forEach(([g, l]) => addRatio(l, m => (m.mats && m.mats[g]) || 0, kgF, 'usdkg'));
-    if (R.conAlq) addRatio('Alquiler de equipos (por cultivo)', m => m.alq || 0, kgF, 'usdkg');
-    rows.push({ lbl: 'Total costos directos atribuibles (US$/kg)', v: cols.map(c => rat(dirFn(M[c]), M[c].kg_exp)), t: rat(sum(dirFn), sum(kgF)), kind: 'dir', fmt: 'usdkg' });
-    addRatio('Costos directos atribuibles % de venta', dirFn, m => m.venta, 'pct');
+    add('Venta', m => m.venta, 'venta', 'usd', false, true);
+    add('(−) MOD I — Planilla', m => m.mod_plan, 'sub', 'usd', true, true);
+    add('(−) MOD I — Alimentación', m => m.mod_alim, 'sub', 'usd', true, true);
+    add('(−) MOD I — Transporte', m => m.mod_trans, 'sub', 'usd', true, true);
+    this._GRUPOS_MAT.forEach(([g, l]) => add('(−) ' + l, m => (m.mats && m.mats[g]) || 0, 'sub', 'usd', true, true));
+    if (R.conAlq) add('(−) Alquiler de equipos (por cultivo)', m => m.alq || 0, 'sub', 'usd', true, true);
+    add('Total costos directos atribuibles', dirFn, 'dir', 'usd', false, true);
+    addPct('Costos directos atribuibles % de venta', dirFn, m => m.venta);
+    add('= APORTE (cubre indirectos y gastos)', m => m.aporte, 'aporte', 'usd', false, true);
+    addPct('Aporte % de venta', m => m.aporte, m => m.venta);
     return rows;
   },
 
@@ -4075,10 +4068,7 @@ const InformeUNLib = {
       mk('Mano de obra indirecta (MOIV)', -g.ci_mo, 'sub', 1),
       mk('Materiales, repuestos y otros', -g.ci_mat, 'sub', 1),
       mk('Servicios indirectos y auditoría', -g.ci_serv, 'sub', 1),
-      mk('(−) Gastos fijos', -g.gf, 'grp'),
-      mk('Gastos de operaciones', -g.gf_op, 'sub', 1),
-      mk('Gastos de administración', -g.gf_adm, 'sub', 1),
-      mk('Gastos de ventas', -g.gf_vta, 'sub', 1),
+      mk('(−) Gastos fijos', -g.gf, 'sub'),
       mk('Total costos y gastos globales', -totCostos, 'grp'),
       mk('= ' + this._etqRes(R), R.aporteTot - totCostos, 'aporte')
     ];
@@ -4109,7 +4099,7 @@ const InformeUNLib = {
   // ── Excel con formato ──
   async exportExcel(R) {
     await this._loadScript('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js', () => typeof ExcelJS !== 'undefined');
-    const cols = R.orden, nC = cols.length + 2, nW = Math.max(nC, 4);
+    const cols = R.orden, nW = Math.max(1 + 2 * (cols.length + 1), 4);
     const wb = new ExcelJS.Workbook(); wb.creator = 'PDC'; wb.created = new Date();
     const FILL = c => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + c } });
     const thin = { style: 'thin', color: { argb: 'FFD9DEE3' } };
@@ -4129,38 +4119,43 @@ const InformeUNLib = {
 
     // ── Hoja 1 ──
     const ws = wb.addWorksheet('Aporte por UN', { views: [{ state: 'frozen', xSplit: 1, ySplit: 4, showGridLines: false }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
-    ws.getColumn(1).width = 56; for (let i = 2; i <= nW; i++) ws.getColumn(i).width = 20;
+    ws.getColumn(1).width = 56; for (let i = 2; i <= nW; i++) ws.getColumn(i).width = 15;
     ws.mergeCells(1, 1, 1, nW); const t1 = ws.getCell(1, 1); t1.value = this._titulo(R);
     t1.font = { bold: true, size: 16, color: { argb: 'FFFFFFFF' } }; t1.fill = FILL('0D4A2A'); t1.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(1).height = 30;
     ws.mergeCells(2, 1, 2, nW); const t2 = ws.getCell(2, 1); t2.value = this._sub(R);
     t2.font = { italic: true, size: 10, color: { argb: 'FF5F6368' } }; t2.alignment = { indent: 1 }; ws.getRow(2).height = 18;
-    const hr = ws.getRow(4); hr.height = 24;
-    ['Concepto', ...cols, 'TOTAL'].forEach((h, i) => {
-      const c = hr.getCell(i + 1); c.value = h; c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-      c.fill = FILL(i === nC - 1 ? '145E38' : '1A7A4A'); c.border = BORDER;
-      c.alignment = { horizontal: i === 0 ? 'left' : 'right', vertical: 'middle', wrapText: true, indent: i === 0 ? 1 : 0 };
+    const nC = 1 + 2 * (cols.length + 1);
+    const hr = ws.getRow(4); hr.height = 22; const hr2 = ws.getRow(5); hr2.height = 18;
+    const hdrCell = (c, v, bg, left) => { if (v !== undefined) c.value = v; c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = FILL(bg); c.border = BORDER; c.alignment = { horizontal: left ? 'left' : 'center', vertical: 'middle', wrapText: true, indent: left ? 1 : 0 }; };
+    ws.mergeCells(4, 1, 5, 1); hdrCell(hr.getCell(1), 'Concepto', '1A7A4A', true);
+    [...cols, 'TOTAL'].forEach((h, i) => {
+      const c0 = 2 + 2 * i, bg = i === cols.length ? '145E38' : '1A7A4A';
+      ws.mergeCells(4, c0, 4, c0 + 1); hdrCell(hr.getCell(c0), h, bg); hdrCell(hr.getCell(c0 + 1), undefined, bg);
+      hdrCell(hr2.getCell(c0), 'US$', bg); hdrCell(hr2.getCell(c0 + 1), 'US$/kg', bg);
     });
-    let r = 5;
+    ws.views = [{ state: 'frozen', xSplit: 1, ySplit: 5, showGridLines: false }];
+    let r = 6;
     this.rowsUN(R).forEach(row => {
       const st = STY[row.kind], filled = !!st.fill, rw = ws.getRow(r++); rw.height = filled ? 20 : 17;
-      if (row.kind === 'hdr') {
-        ws.mergeCells(rw.number, 1, rw.number, nC);
-        const a = rw.getCell(1); a.value = row.lbl; a.font = st.font; a.fill = FILL(st.fill); a.alignment = { indent: 1, vertical: 'middle' }; a.border = BORDER; return;
-      }
-      const a = rw.getCell(1); a.value = row.lbl; a.font = st.font; a.border = BORDER; a.alignment = { indent: row.indent ? 3 : 1, vertical: 'middle' };
-      if (st.fill) a.fill = FILL(st.fill);
+      for (let i = 1; i <= nC; i++) { const c = rw.getCell(i); c.border = BORDER; if (st.fill) c.fill = FILL(st.fill); }
+      const a = rw.getCell(1); a.value = row.lbl; a.font = st.font; a.alignment = { indent: row.indent ? 3 : 1, vertical: 'middle' };
+      const put = (ci, val, nf, isTot) => {
+        const c = rw.getCell(ci); c.value = val === null || val === undefined ? (nf ? '—' : null) : Math.round(val * 100000) / 100000;
+        if (val !== null && val !== undefined) c.numFmt = nf;
+        c.font = Object.assign({}, st.font, isTot ? { bold: true } : {}); c.alignment = { horizontal: 'right', vertical: 'middle' };
+        if (!st.fill && isTot) c.fill = FILL('F1F8F4');
+      };
       [...row.v, row.t].forEach((v, i) => {
-        const c = rw.getCell(i + 2); c.value = v === null ? '—' : Math.round(v * 100000) / 100000;
-        c.numFmt = fmtOf(row.fmt, filled); c.font = Object.assign({}, st.font, i === row.v.length ? { bold: true } : {});
-        c.border = BORDER; c.alignment = { horizontal: 'right', vertical: 'middle' };
-        if (st.fill) c.fill = FILL(st.fill); else if (i === row.v.length) c.fill = FILL('F1F8F4');
+        const isTot = i === row.v.length, kv = row.k ? (isTot ? row.tk : row.k[i]) : undefined;
+        put(2 + 2 * i, v, fmtOf(row.fmt, filled), isTot);
+        if (row.k) put(3 + 2 * i, kv, F_USDKG, isTot); else { const c = rw.getCell(3 + 2 * i); if (!st.fill && isTot) c.fill = FILL('F1F8F4'); }
       });
     });
     r++;
     ws.mergeCells(r, 1, r, nW); const gh = ws.getCell(r, 1); gh.value = 'BLOQUE GLOBAL (no atribuible por cultivo) — % sobre la venta total y US$ por kg exportable';
     gh.font = { bold: true, color: { argb: 'FF37474F' } }; gh.fill = FILL('ECEFF1'); gh.alignment = { indent: 1 }; ws.getRow(r).height = 20; r++;
     const gHead = ws.getRow(r++); gHead.height = 20;
-    ['Concepto', 'US$', 'US$/kg exportable', '% de venta'].forEach((h, i) => {
+    ['Concepto', 'US$', 'US$/kg exp.', '% de venta'].forEach((h, i) => {
       const c = gHead.getCell(i + 1); c.value = h; c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = FILL('1A7A4A'); c.border = BORDER;
       c.alignment = { horizontal: i === 0 ? 'left' : 'right', indent: i === 0 ? 1 : 0 };
     });
@@ -4235,23 +4230,34 @@ const InformeUNLib = {
       doc.setTextColor(95, 99, 104); doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.text(k[0], x + 4, 29);
       doc.setTextColor(...(k[1] >= 0 ? [27, 94, 32] : [183, 28, 28])); doc.setFontSize(13); doc.text(usd(k[1]), x + 4, 36);
     });
-    // Tabla por UN
-    const rows = this.rowsUN(R), kinds = rows.map(x => x.kind);
-    const body = rows.map(x => x.kind === 'hdr' ? [x.lbl, ...cols.map(() => ''), ''] : [(x.indent ? '    ' : '') + x.lbl, ...x.v.map(v => fm(v, x.fmt)), fm(x.t, x.fmt)]);
+    // Tabla por UN: cada UN y el TOTAL con dos columnas (US$ | US$/kg)
+    const rows = this.rowsUN(R), kinds = rows.map(x => x.kind), nCol = 2 * (cols.length + 1);
+    const body = rows.map(x => {
+      const cells = [(x.indent ? '    ' : '') + x.lbl];
+      [...x.v, x.t].forEach((v, i) => {
+        const isTot = i === x.v.length;
+        cells.push(fm(v, x.fmt));
+        cells.push(x.k ? fm(isTot ? x.tk : x.k[i], 'usdkg') : '');
+      });
+      return cells;
+    });
     const FILLS = { venta: [13, 74, 42], dir: [26, 122, 74], aporte: [55, 71, 79] };
+    const headTop = [{ content: 'Concepto', rowSpan: 2, styles: { halign: 'left', valign: 'middle' } }, ...cols.map(c => ({ content: c, colSpan: 2, styles: { halign: 'center' } })), { content: 'TOTAL', colSpan: 2, styles: { halign: 'center', fillColor: [20, 94, 56] } }];
+    const headSub = [...cols, 'TOTAL'].flatMap(() => ['US$', 'US$/kg']);
+    const colStyles = { 0: { halign: 'left', cellWidth: 70 } };
+    for (let i = 1; i <= nCol; i++) colStyles[i] = { halign: 'right' };
     doc.autoTable({
-      startY: 43, head: [['Concepto', ...cols, 'TOTAL']], body, theme: 'grid', margin: { left: 10, right: 10 },
-      styles: { fontSize: 8, cellPadding: 1.6, lineColor: [217, 222, 227], lineWidth: 0.1, textColor: [32, 33, 36] },
+      startY: 43, head: [headTop, headSub], body, theme: 'grid', margin: { left: 10, right: 10 },
+      styles: { fontSize: 7.5, cellPadding: 1.4, lineColor: [217, 222, 227], lineWidth: 0.1, textColor: [32, 33, 36] },
       headStyles: { fillColor: [26, 122, 74], textColor: 255, halign: 'right', fontStyle: 'bold' },
-      columnStyles: Object.assign({ 0: { halign: 'left', cellWidth: 78 } }, ...cols.map((_, i) => ({ [i + 1]: { halign: 'right' } })), { [cols.length + 1]: { halign: 'right', fontStyle: 'bold' } }),
+      columnStyles: colStyles,
       didParseCell: d => {
-        if (d.section === 'head' && d.column.index === 0) d.cell.styles.halign = 'left';
+        if (d.section === 'head') { if (d.row.index === 1) d.cell.styles.halign = 'right'; return; }
         if (d.section !== 'body') return;
         const k = kinds[d.row.index];
-        if (k === 'hdr') { d.cell.styles.fillColor = [236, 239, 241]; d.cell.styles.textColor = [55, 71, 79]; d.cell.styles.fontStyle = 'bold'; return; }
         if (FILLS[k]) { d.cell.styles.fillColor = FILLS[k]; d.cell.styles.textColor = 255; d.cell.styles.fontStyle = 'bold'; }
         else if (k === 'ratio') { d.cell.styles.textColor = [95, 99, 104]; d.cell.styles.fontStyle = 'italic'; d.cell.styles.fillColor = [245, 247, 248]; }
-        else if (d.column.index === cols.length + 1) d.cell.styles.fillColor = [241, 248, 244];
+        else if (d.column.index >= nCol - 1) d.cell.styles.fillColor = [241, 248, 244];
         if (!FILLS[k] && d.column.index > 0 && String(d.cell.raw).charAt(0) === '-' && d.cell.raw !== '—') d.cell.styles.textColor = [183, 28, 28];
       }
     });
@@ -4352,20 +4358,27 @@ const VisorUN = {
     notas.push('MOD I es el real de INDICADORES por cultivo-proceso. Servicios, MOD II, indirectos y gastos se muestran globales; sus % son sobre la venta total del período.');
     if (R.sinTarifa.length) notas.push('<b style="color:#b71c1c">Sin tarifa de venta en el período:</b> ' + R.sinTarifa.join(', '));
     document.getElementById('g12-note').innerHTML = notas.map(n => '• ' + n).join('<br>');
-    const th = (t, bg) => `<th style="padding:6px 8px;text-align:right;background:${bg || '#1a7a4a'};color:#fff;font-size:10px;white-space:nowrap">${t}</th>`;
-    document.getElementById('g12-res-head').innerHTML = `<tr><th style="padding:6px 8px;text-align:left;background:#1a7a4a;color:#fff;font-size:10px;min-width:230px">Concepto</th>${cols.map(c => th(c)).join('')}${th('TOTAL', '#145e38')}</tr>`;
+    const th2 = (t, bg) => `<th colspan="2" style="padding:6px 8px;text-align:center;background:${bg || '#1a7a4a'};color:#fff;font-size:10px;white-space:nowrap">${t}</th>`;
+    const thS = (t, bg) => `<th style="padding:4px 8px;text-align:right;background:${bg || '#1a7a4a'};color:#fff;font-size:9px;white-space:nowrap">${t}</th>`;
+    document.getElementById('g12-res-head').innerHTML =
+      `<tr><th rowspan="2" style="padding:6px 8px;text-align:left;background:#1a7a4a;color:#fff;font-size:10px;min-width:230px">Concepto</th>${cols.map(c => th2(c)).join('')}${th2('TOTAL', '#145e38')}</tr>` +
+      `<tr>${[...cols, 'TOTAL'].map((c, i) => { const bg = i === cols.length ? '#145e38' : null; return thS('US$', bg) + thS('US$/kg', bg); }).join('')}</tr>`;
     const FILL = { venta: '#0d4a2a', dir: '#1a7a4a', aporte: '#37474f' };
     let h = '';
     L.rowsUN(R).forEach(r => {
-      if (r.kind === 'hdr') { h += `<tr><td colspan="${cols.length + 2}" style="padding:6px 8px;background:#eceff1;font-weight:700;font-size:11px;color:#37474f">${r.lbl}</td></tr>`; return; }
       const f = FILL[r.kind], base = f ? `background:${f};color:#fff;font-weight:700;` : (r.kind === 'ratio' ? 'color:#5f6368;font-style:italic;background:#f5f7f8;' : '');
-      const cell = (v, last) => { const neg = !f && typeof v === 'number' && v < 0; return `<td style="padding:4px 8px;text-align:right;border-bottom:1px solid #eceff1;${base}${neg ? 'color:#b71c1c;' : ''}${last && !f && r.kind !== 'ratio' ? 'font-weight:700;background:#f1f8f4;' : ''}">${this._fm(v, r.fmt)}</td>`; };
-      h += `<tr><td style="padding:4px 8px;border-bottom:1px solid #eceff1;${base}${r.indent ? 'padding-left:24px;' : ''}">${r.lbl}</td>${r.v.map(v => cell(v)).join('')}${cell(r.t, true)}</tr>`;
+      const cell = (v, fmt, last) => { const neg = !f && typeof v === 'number' && v < 0; return `<td style="padding:4px 8px;text-align:right;border-bottom:1px solid #eceff1;${base}${neg ? 'color:#b71c1c;' : ''}${last && !f && r.kind !== 'ratio' ? 'font-weight:700;background:#f1f8f4;' : ''}">${this._fm(v, fmt)}</td>`; };
+      let tds = '';
+      [...r.v, r.t].forEach((v, i) => {
+        const isTot = i === r.v.length;
+        tds += cell(v, r.fmt, isTot) + (r.k ? cell(isTot ? r.tk : r.k[i], 'usdkg', isTot) : `<td style="border-bottom:1px solid #eceff1;${base}"></td>`);
+      });
+      h += `<tr><td style="padding:4px 8px;border-bottom:1px solid #eceff1;${base}${r.indent ? 'padding-left:24px;' : ''}">${r.lbl}</td>${tds}</tr>`;
     });
     document.getElementById('g12-res-body').innerHTML = h;
     // Bloque global: US$, US$/kg y % de venta
     const gth = (t, al) => `<th style="padding:6px 8px;text-align:${al || 'right'};background:#1a7a4a;color:#fff;font-size:10px;white-space:nowrap">${t}</th>`;
-    document.getElementById('g12-glob-head').innerHTML = '<tr>' + gth('Concepto', 'left') + gth('US$') + gth('US$/kg exportable') + gth('% de venta') + '</tr>';
+    document.getElementById('g12-glob-head').innerHTML = '<tr>' + gth('Concepto', 'left') + gth('US$') + gth('US$/kg exp.') + gth('% de venta') + '</tr>';
     const GF = { venta: '#0d4a2a', aporte: '#37474f' };
     document.getElementById('g12-glob-body').innerHTML = L.rowsGlobal(R).map(r => {
       const f = GF[r.kind], grp = r.kind === 'grp', st = f ? `background:${f};color:#fff;font-weight:700;` : (grp ? 'background:#f1f8f4;font-weight:700;' : '');
