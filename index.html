@@ -2311,6 +2311,7 @@
 
     <!-- ── INFORME DE COSTOS POR UNIDAD DE NEGOCIO ──────────── -->
     <div id="view-costos-informe-un" style="display:none">
+      <style>#view-costos-informe-un .cv2-table th,#view-costos-informe-un .cv2-table td{padding:2px 8px !important;font-size:12px;line-height:1.2}#view-costos-informe-un .cv2-table td.gsep,#view-costos-informe-un .cv2-table th.gsep{border-left:2px solid #90a4ae}</style>
       <div class="content-header">
         <div class="breadcrumb"><span>Presupuesto & Costos</span><i class="fa-solid fa-chevron-right"></i><span class="current">Informe de Costos por UN</span></div>
         <button class="btn-actualizar" onclick="CostosInformeUN.render()"><i class="fa-solid fa-rotate-right"></i> Actualizar</button>
@@ -18992,18 +18993,18 @@ const InformeUNLib = {
     return [
       mk('Venta total', vt, 'venta'),
       mk('Aporte total de las UN', R.aporteTot, 'sub'),
-      mk('(−) Servicios directos variables (alquiler y otros)', -g.cdv_serv, 'sub'),
-      mk('(−) Costo directo fijo', -g.cdf, 'grp'),
-      mk('MOD II (planilla, alimentación, transporte)', -g.cdf_mod2, 'sub', 1),
-      mk('Materiales varios', -g.cdf_mat, 'sub', 1),
-      mk('Suministros (energía, agua, combustibles)', -g.cdf_sum, 'sub', 1),
-      mk('Servicios (transporte, alquileres, otros)', -g.cdf_serv, 'sub', 1),
-      mk('(−) Costos indirectos', -g.ci, 'grp'),
-      mk('Mano de obra indirecta (MOIV)', -g.ci_mo, 'sub', 1),
-      mk('Materiales, repuestos y otros', -g.ci_mat, 'sub', 1),
-      mk('Servicios indirectos y auditoría', -g.ci_serv, 'sub', 1),
-      mk('(−) Gastos fijos', -g.gf, 'sub'),
-      mk('Total costos y gastos globales', -totCostos, 'grp'),
+      mk('(−) Servicios directos variables (alquiler y otros)', g.cdv_serv, 'sub'),
+      mk('(−) Costo directo fijo', g.cdf, 'grp'),
+      mk('MOD II (planilla, alimentación, transporte)', g.cdf_mod2, 'sub', 1),
+      mk('Materiales varios', g.cdf_mat, 'sub', 1),
+      mk('Suministros (energía, agua, combustibles)', g.cdf_sum, 'sub', 1),
+      mk('Servicios (transporte, alquileres, otros)', g.cdf_serv, 'sub', 1),
+      mk('(−) Costos indirectos', g.ci, 'grp'),
+      mk('Mano de obra indirecta (MOIV)', g.ci_mo, 'sub', 1),
+      mk('Materiales, repuestos y otros', g.ci_mat, 'sub', 1),
+      mk('Servicios indirectos y auditoría', g.ci_serv, 'sub', 1),
+      mk('(−) Gastos fijos', g.gf, 'sub'),
+      mk('Total costos y gastos globales', totCostos, 'grp'),
       mk('= ' + this._etqRes(R), R.aporteTot - totCostos, 'aporte')
     ];
   },
@@ -19038,6 +19039,7 @@ const InformeUNLib = {
     const FILL = c => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + c } });
     const thin = { style: 'thin', color: { argb: 'FFD9DEE3' } };
     const BORDER = { top: thin, bottom: thin, left: thin, right: thin };
+    const GBORDER = { top: thin, bottom: thin, left: { style: 'medium', color: { argb: 'FF607D8B' } }, right: thin };
     const F_USD = '"$"#,##0;[Red]-"$"#,##0;"-"', F_USDW = '"$"#,##0;-"$"#,##0;"-"', F_KG = '#,##0;-#,##0;"-"', F_USDKG = '"$"0.000;[Red]-"$"0.000;"-"', F_PCT = '0.0%;[Red]-0.0%;"-"';
     const fmtOf = (k, filled) => k === 'kg' ? F_KG : k === 'usdkg' ? F_USDKG : k === 'pct' ? F_PCT : (filled ? F_USDW : F_USD);
     const STY = {
@@ -19060,7 +19062,7 @@ const InformeUNLib = {
     t2.font = { italic: true, size: 10, color: { argb: 'FF5F6368' } }; t2.alignment = { indent: 1 }; ws.getRow(2).height = 18;
     const nC = 1 + 2 * (cols.length + 1);
     const hr = ws.getRow(4); hr.height = 22; const hr2 = ws.getRow(5); hr2.height = 18;
-    const hdrCell = (c, v, bg, left) => { if (v !== undefined) c.value = v; c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = FILL(bg); c.border = BORDER; c.alignment = { horizontal: left ? 'left' : 'center', vertical: 'middle', wrapText: true, indent: left ? 1 : 0 }; };
+    const hdrCell = (c, v, bg, left) => { if (v !== undefined) c.value = v; c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = FILL(bg); c.border = (!left && c.col >= 2 && c.col % 2 === 0) ? GBORDER : BORDER; c.alignment = { horizontal: left ? 'left' : 'center', vertical: 'middle', wrapText: true, indent: left ? 1 : 0 }; };
     ws.mergeCells(4, 1, 5, 1); hdrCell(hr.getCell(1), 'Concepto', '1A7A4A', true);
     [...cols, 'TOTAL'].forEach((h, i) => {
       const c0 = 2 + 2 * i, bg = i === cols.length ? '145E38' : '1A7A4A';
@@ -19070,8 +19072,8 @@ const InformeUNLib = {
     ws.views = [{ state: 'frozen', xSplit: 1, ySplit: 5, showGridLines: false }];
     let r = 6;
     this.rowsUN(R).forEach(row => {
-      const st = STY[row.kind], filled = !!st.fill, rw = ws.getRow(r++); rw.height = filled ? 20 : 17;
-      for (let i = 1; i <= nC; i++) { const c = rw.getCell(i); c.border = BORDER; if (st.fill) c.fill = FILL(st.fill); }
+      const st = STY[row.kind], filled = !!st.fill, rw = ws.getRow(r++); rw.height = filled ? 16 : 14;
+      for (let i = 1; i <= nC; i++) { const c = rw.getCell(i); c.border = (i >= 2 && i % 2 === 0) ? GBORDER : BORDER; if (st.fill) c.fill = FILL(st.fill); }
       const a = rw.getCell(1); a.value = row.lbl; a.font = st.font; a.alignment = { indent: row.indent ? 3 : 1, vertical: 'middle' };
       const put = (ci, val, nf, isTot) => {
         const c = rw.getCell(ci); c.value = val === null || val === undefined ? (nf ? '—' : null) : Math.round(val * 100000) / 100000;
@@ -19094,7 +19096,7 @@ const InformeUNLib = {
       c.alignment = { horizontal: i === 0 ? 'left' : 'right', indent: i === 0 ? 1 : 0 };
     });
     this.rowsGlobal(R).forEach(row => {
-      const st = STY[row.kind], filled = !!st.fill, rw = ws.getRow(r++); rw.height = filled ? 22 : 17;
+      const st = STY[row.kind], filled = !!st.fill, rw = ws.getRow(r++); rw.height = filled ? 17 : 14;
       for (let i = 1; i <= 4; i++) { const c = rw.getCell(i); c.border = BORDER; if (st.fill) c.fill = FILL(st.fill); }
       const a = rw.getCell(1); a.value = row.lbl; a.font = st.font; a.alignment = { indent: row.indent ? 4 : 1, vertical: 'middle' };
       const vv = [[2, row.t, filled ? F_USDW : F_USD], [3, row.kg, F_USDKG], [4, row.pct, F_PCT]];
@@ -19182,10 +19184,12 @@ const InformeUNLib = {
     for (let i = 1; i <= nCol; i++) colStyles[i] = { halign: 'right' };
     doc.autoTable({
       startY: 43, head: [headTop, headSub], body, theme: 'grid', margin: { left: 10, right: 10 },
-      styles: { fontSize: 7.5, cellPadding: 1.4, lineColor: [217, 222, 227], lineWidth: 0.1, textColor: [32, 33, 36] },
+      styles: { fontSize: 7.5, cellPadding: 0.8, lineColor: [217, 222, 227], lineWidth: 0.1, textColor: [32, 33, 36] },
       headStyles: { fillColor: [26, 122, 74], textColor: 255, halign: 'right', fontStyle: 'bold' },
       columnStyles: colStyles,
       didParseCell: d => {
+        const grp = d.column.index >= 1 && d.column.index % 2 === 1;
+        if (grp) { d.cell.styles.lineWidth = { top: 0.1, bottom: 0.1, right: 0.1, left: 0.6 }; d.cell.styles.lineColor = [96, 125, 139]; }
         if (d.section === 'head') { if (d.row.index === 1) d.cell.styles.halign = 'right'; return; }
         if (d.section !== 'body') return;
         const k = kinds[d.row.index];
@@ -19201,7 +19205,7 @@ const InformeUNLib = {
       startY: doc.lastAutoTable.finalY + 5, head: [['Bloque global (no atribuible por cultivo)', 'US$', 'US$/kg exportable', '% de venta']],
       body: gr.map(x => [(x.indent ? '    ' : '') + x.lbl, usd(x.t), fm(x.kg, 'usdkg'), fm(x.pct, 'pct')]),
       theme: 'grid', margin: { left: 10, right: 10 }, tableWidth: 190,
-      styles: { fontSize: 8, cellPadding: 1.6, lineColor: [217, 222, 227], lineWidth: 0.1 },
+      styles: { fontSize: 7.5, cellPadding: 0.9, lineColor: [217, 222, 227], lineWidth: 0.1 },
       headStyles: { fillColor: [26, 122, 74], textColor: 255, fontStyle: 'bold' },
       columnStyles: { 0: { cellWidth: 100 }, 1: { halign: 'right', cellWidth: 30 }, 2: { halign: 'right', cellWidth: 30 }, 3: { halign: 'right', cellWidth: 30 } },
       didParseCell: d => {
@@ -19225,7 +19229,7 @@ const InformeUNLib = {
       body: D.body.map(v => v.map((x, i) => i === 0 ? x : (x === null ? '—' : i === 1 ? Math.round(x).toLocaleString('en-US') : usd(x)))),
       foot: [D.foot.map((x, i) => i === 0 ? x : i === 1 ? Math.round(x).toLocaleString('en-US') : usd(x))],
       theme: 'grid', margin: { left: 10, right: 10 }, showFoot: 'lastPage',
-      styles: { fontSize: 7.5, cellPadding: 1.4, lineColor: [217, 222, 227], lineWidth: 0.1, halign: 'right' },
+      styles: { fontSize: 7.5, cellPadding: 0.9, lineColor: [217, 222, 227], lineWidth: 0.1, halign: 'right' },
       headStyles: { fillColor: [26, 122, 74], textColor: 255, fontStyle: 'bold' },
       footStyles: { fillColor: [55, 71, 79], textColor: 255, fontStyle: 'bold' },
       columnStyles: { 0: { halign: 'left' } },
@@ -19338,20 +19342,21 @@ const CostosInformeUN = {
 
     // ── Tabla por UN: US$ y US$/kg lado a lado ──
     const cols = R.orden;
+    const th = (t, al) => `<th class="cv2-right" style="min-width:120px;${al||''}">${t}</th>`;
     const thS = (t, al) => `<th class="cv2-right" style="min-width:90px;${al||''}">${t}</th>`;
-    const thG = (t, al) => `<th colspan="2" style="text-align:center;${al||''}">${t}</th>`;
+    const thG = (t, al) => `<th colspan="2" class="gsep" style="text-align:center;${al||''}">${t}</th>`;
     document.getElementById('cun-res-head').innerHTML =
       `<tr><th rowspan="2" style="min-width:260px">Concepto</th>${cols.map(c => thG(c)).join('')}${thG('TOTAL','background:#145e38;color:#fff')}</tr>` +
-      `<tr>${[...cols, 'TOTAL'].map((c, i) => thS('US$', i === cols.length ? 'background:#145e38;color:#fff' : '') + thS('US$/kg', i === cols.length ? 'background:#145e38;color:#fff' : '')).join('')}</tr>`;
+      `<tr>${[...cols, 'TOTAL'].map((c, i) => thS('US$', i === cols.length ? 'background:#145e38;color:#fff' : '').replace('<th class="cv2-right"', '<th class="cv2-right gsep"') + thS('US$/kg', i === cols.length ? 'background:#145e38;color:#fff' : '')).join('')}</tr>`;
     const FILL = { venta: '#0d4a2a', dir: '#1a7a4a', aporte: '#37474F' };
     let h = '';
     L.rowsUN(R).forEach(r => {
       const f = FILL[r.kind], base = f ? `background:${f};color:#fff;font-weight:700;` : (r.kind === 'ratio' ? 'color:#5f6368;font-style:italic;background:#f5f7f8;' : '');
-      const cell = (v, fmt, last) => { const neg = !f && typeof v === 'number' && v < 0; return `<td class="cv2-right cv2-mono" style="${base}${neg ? 'color:#b71c1c;' : ''}${last && !f && r.kind !== 'ratio' ? 'font-weight:700;' : ''}">${v === undefined ? '' : this._fm(v, fmt)}</td>`; };
+      const cell = (v, fmt, last, sep) => { const neg = !f && typeof v === 'number' && v < 0; return `<td class="cv2-right cv2-mono${sep ? ' gsep' : ''}" style="${base}${neg ? 'color:#b71c1c;' : ''}${last && !f && r.kind !== 'ratio' ? 'font-weight:700;' : ''}">${v === undefined ? '' : this._fm(v, fmt)}</td>`; };
       let tds = '';
       [...r.v, r.t].forEach((v, i) => {
         const isTot = i === r.v.length;
-        tds += cell(v, r.fmt, isTot) + (r.k ? cell(isTot ? r.tk : r.k[i], 'usdkg', isTot) : `<td style="${base}"></td>`);
+        tds += cell(v, r.fmt, isTot, true) + (r.k ? cell(isTot ? r.tk : r.k[i], 'usdkg', isTot) : `<td style="${base}"></td>`);
       });
       h += `<tr><td style="${base}${r.indent ? 'padding-left:24px;' : ''}">${r.lbl}</td>${tds}</tr>`;
     });
