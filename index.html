@@ -19140,36 +19140,27 @@ const InformeUNLib = {
     this._download(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `Informe_Costos_por_UN_${R.archivo}.xlsx`);
   },
 
-  // ── PDF (A4 horizontal) ──
+  // ── PDF (A4 horizontal): hoja 1 = resumen completo (UN + bloque global), hoja 2 = seguimiento diario ──
   async exportPDF(R) {
     await this._loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', () => !!(window.jspdf && window.jspdf.jsPDF));
     await this._loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js', () => !!(window.jspdf && window.jspdf.jsPDF.API.autoTable));
-    const { jsPDF } = window.jspdf, doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-    const W = doc.internal.pageSize.getWidth(), cols = R.orden;
+    const { jsPDF } = window.jspdf, cols = R.orden;
+    const mkDoc = () => new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const T = s => String(s).replace(/−/g, '-');   // la tipografía del PDF no tiene el signo "−"
+    const W = 297, LIM = 199;
     const usd = v => v === null || v === undefined ? '—' : (v < 0 ? '-' : '') + '$' + Math.abs(Math.round(v)).toLocaleString('en-US');
     const fm = (v, k) => v === null || v === undefined ? '—' : k === 'kg' ? Math.round(v).toLocaleString('en-US') : k === 'usdkg' ? (v < 0 ? '-' : '') + '$' + Math.abs(v).toFixed(3) : k === 'pct' ? (v * 100).toFixed(1) + '%' : usd(v);
-    const band = (title, sub) => {
+    const band = (doc, title, sub) => {
       doc.setFillColor(13, 74, 42); doc.rect(0, 0, W, 20, 'F');
-      doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.text(title, 10, 10);
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(200, 230, 210); doc.text(sub, 10, 16);
+      doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.text(T(title), 10, 10);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(200, 230, 210); doc.text(T(sub), 10, 16);
       doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text('Packing del Carmen SAC', W - 10, 10, { align: 'right' });
     };
-    band(this._titulo(R), this._sub(R));
-    // KPIs
     const g = R.glTot, res = R.aporteTot - g.cdv_serv - g.cdf - g.ci - g.gf;
     const kp = [['APORTE DE LAS UN', R.aporteTot, [38, 196, 113]], ['COSTOS GLOBALES (CD FIJO + SERV.)', -(g.cdv_serv + g.cdf), [21, 101, 192]], ['INDIRECTOS + GASTOS', -(g.ci + g.gf), [230, 81, 0]], [this._etqRes(R), res, res >= 0 ? [27, 94, 32] : [183, 28, 28]]];
-    const bw = (W - 20 - 9) / 4;
-    kp.forEach((k, i) => {
-      const x = 10 + i * (bw + 3);
-      doc.setFillColor(248, 250, 249); doc.setDrawColor(224, 224, 224); doc.roundedRect(x, 24, bw, 15, 1.5, 1.5, 'FD');
-      doc.setFillColor(...k[2]); doc.rect(x, 24, 1.6, 15, 'F');
-      doc.setTextColor(95, 99, 104); doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.text(k[0], x + 4, 29);
-      doc.setTextColor(...(k[1] >= 0 ? [27, 94, 32] : [183, 28, 28])); doc.setFontSize(13); doc.text(usd(k[1]), x + 4, 36);
-    });
-    // Tabla por UN: cada UN y el TOTAL con dos columnas (US$ | US$/kg)
     const rows = this.rowsUN(R), kinds = rows.map(x => x.kind), nCol = 2 * (cols.length + 1);
     const body = rows.map(x => {
-      const cells = [(x.indent ? '    ' : '') + x.lbl];
+      const cells = [(x.indent ? '    ' : '') + T(x.lbl)];
       [...x.v, x.t].forEach((v, i) => {
         const isTot = i === x.v.length;
         cells.push(fm(v, x.fmt));
@@ -19178,73 +19169,107 @@ const InformeUNLib = {
       return cells;
     });
     const FILLS = { venta: [13, 74, 42], dir: [26, 122, 74], aporte: [55, 71, 79] };
-    const headTop = [{ content: 'Concepto', rowSpan: 2, styles: { halign: 'left', valign: 'middle' } }, ...cols.map(c => ({ content: c, colSpan: 2, styles: { halign: 'center' } })), { content: 'TOTAL', colSpan: 2, styles: { halign: 'center', fillColor: [20, 94, 56] } }];
+    const headTop = [{ content: 'Concepto', rowSpan: 2, styles: { halign: 'left', valign: 'middle' } }, ...cols.map(c => ({ content: T(c), colSpan: 2, styles: { halign: 'center' } })), { content: 'TOTAL', colSpan: 2, styles: { halign: 'center', fillColor: [20, 94, 56] } }];
     const headSub = [...cols, 'TOTAL'].flatMap(() => ['US$', 'US$/kg']);
     const colStyles = { 0: { halign: 'left', cellWidth: 70 } };
     for (let i = 1; i <= nCol; i++) colStyles[i] = { halign: 'right' };
-    doc.autoTable({
-      startY: 43, head: [headTop, headSub], body, theme: 'grid', margin: { left: 10, right: 10 },
-      styles: { fontSize: 7.5, cellPadding: 0.8, lineColor: [217, 222, 227], lineWidth: 0.1, textColor: [32, 33, 36] },
-      headStyles: { fillColor: [26, 122, 74], textColor: 255, halign: 'right', fontStyle: 'bold' },
-      columnStyles: colStyles,
-      didParseCell: d => {
-        const grp = d.column.index >= 1 && d.column.index % 2 === 1;
-        if (grp) { d.cell.styles.lineWidth = { top: 0.1, bottom: 0.1, right: 0.1, left: 0.6 }; d.cell.styles.lineColor = [96, 125, 139]; }
-        if (d.section === 'head') { if (d.row.index === 1) d.cell.styles.halign = 'right'; return; }
-        if (d.section !== 'body') return;
-        const k = kinds[d.row.index];
-        if (FILLS[k]) { d.cell.styles.fillColor = FILLS[k]; d.cell.styles.textColor = 255; d.cell.styles.fontStyle = 'bold'; }
-        else if (k === 'ratio') { d.cell.styles.textColor = [95, 99, 104]; d.cell.styles.fontStyle = 'italic'; d.cell.styles.fillColor = [245, 247, 248]; }
-        else if (d.column.index >= nCol - 1) d.cell.styles.fillColor = [241, 248, 244];
-        if (!FILLS[k] && d.column.index > 0 && String(d.cell.raw).charAt(0) === '-' && d.cell.raw !== '—') d.cell.styles.textColor = [183, 28, 28];
-      }
-    });
-    // Bloque global
     const gr = this.rowsGlobal(R), gk = gr.map(x => x.kind);
-    doc.autoTable({
-      startY: doc.lastAutoTable.finalY + 5, head: [['Bloque global (no atribuible por cultivo)', 'US$', 'US$/kg exportable', '% de venta']],
-      body: gr.map(x => [(x.indent ? '    ' : '') + x.lbl, usd(x.t), fm(x.kg, 'usdkg'), fm(x.pct, 'pct')]),
-      theme: 'grid', margin: { left: 10, right: 10 }, tableWidth: 190,
-      styles: { fontSize: 7.5, cellPadding: 0.9, lineColor: [217, 222, 227], lineWidth: 0.1 },
-      headStyles: { fillColor: [26, 122, 74], textColor: 255, fontStyle: 'bold' },
-      columnStyles: { 0: { cellWidth: 100 }, 1: { halign: 'right', cellWidth: 30 }, 2: { halign: 'right', cellWidth: 30 }, 3: { halign: 'right', cellWidth: 30 } },
-      didParseCell: d => {
-        if (d.section === 'head' && d.column.index > 0) d.cell.styles.halign = 'right';
-        if (d.section !== 'body') return;
-        const k = gk[d.row.index];
-        if (k === 'aporte') { d.cell.styles.fillColor = [55, 71, 79]; d.cell.styles.textColor = 255; d.cell.styles.fontStyle = 'bold'; }
-        else if (k === 'venta') { d.cell.styles.fillColor = [13, 74, 42]; d.cell.styles.textColor = 255; d.cell.styles.fontStyle = 'bold'; }
-        else if (k === 'grp') { d.cell.styles.fillColor = [241, 248, 244]; d.cell.styles.fontStyle = 'bold'; }
+
+    // Hoja 1 con un factor de escala (tamaño de letra y relleno) para que todo quepa en una página
+    const drawMain = (doc, sc) => {
+      band(doc, this._titulo(R), this._sub(R));
+      const bw = (W - 20 - 9) / 4;
+      kp.forEach((k, i) => {
+        const x = 10 + i * (bw + 3);
+        doc.setFillColor(248, 250, 249); doc.setDrawColor(224, 224, 224); doc.roundedRect(x, 23, bw, 13, 1.5, 1.5, 'FD');
+        doc.setFillColor(...k[2]); doc.rect(x, 23, 1.6, 13, 'F');
+        doc.setTextColor(95, 99, 104); doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.text(T(k[0]), x + 4, 27.5);
+        doc.setTextColor(...(k[1] >= 0 ? [27, 94, 32] : [183, 28, 28])); doc.setFontSize(12); doc.text(usd(k[1]), x + 4, 33.5);
+      });
+      const fs = 7.5 * sc, pad = 0.8 * sc;
+      doc.autoTable({
+        startY: 39, head: [headTop, headSub], body, theme: 'grid', margin: { left: 10, right: 10 },
+        styles: { fontSize: fs, cellPadding: pad, lineColor: [217, 222, 227], lineWidth: 0.1, textColor: [32, 33, 36] },
+        headStyles: { fillColor: [26, 122, 74], textColor: 255, halign: 'right', fontStyle: 'bold' },
+        columnStyles: colStyles,
+        didParseCell: d => {
+          const grp = d.column.index >= 1 && d.column.index % 2 === 1;
+          if (grp) { d.cell.styles.lineWidth = { top: 0.1, bottom: 0.1, right: 0.1, left: 0.6 }; d.cell.styles.lineColor = [96, 125, 139]; }
+          if (d.section === 'head') { if (d.row.index === 1) d.cell.styles.halign = 'right'; return; }
+          if (d.section !== 'body') return;
+          const k = kinds[d.row.index];
+          if (FILLS[k]) { d.cell.styles.fillColor = FILLS[k]; d.cell.styles.textColor = 255; d.cell.styles.fontStyle = 'bold'; }
+          else if (k === 'ratio') { d.cell.styles.textColor = [95, 99, 104]; d.cell.styles.fontStyle = 'italic'; d.cell.styles.fillColor = [245, 247, 248]; }
+          else if (d.column.index >= nCol - 1) d.cell.styles.fillColor = [241, 248, 244];
+          if (!FILLS[k] && d.column.index > 0 && String(d.cell.raw).charAt(0) === '-' && d.cell.raw !== '—') d.cell.styles.textColor = [183, 28, 28];
+        }
+      });
+      doc.autoTable({
+        startY: doc.lastAutoTable.finalY + 3, head: [['Bloque global (no atribuible por cultivo)', 'US$', 'US$/kg exportable', '% de venta']],
+        body: gr.map(x => [(x.indent ? '    ' : '') + T(x.lbl), usd(x.t), fm(x.kg, 'usdkg'), fm(x.pct, 'pct')]),
+        theme: 'grid', margin: { left: 10, right: 10 }, tableWidth: 190,
+        styles: { fontSize: fs, cellPadding: pad, lineColor: [217, 222, 227], lineWidth: 0.1 },
+        headStyles: { fillColor: [26, 122, 74], textColor: 255, fontStyle: 'bold' },
+        columnStyles: { 0: { cellWidth: 100 }, 1: { halign: 'right', cellWidth: 30 }, 2: { halign: 'right', cellWidth: 30 }, 3: { halign: 'right', cellWidth: 30 } },
+        didParseCell: d => {
+          if (d.section === 'head' && d.column.index > 0) d.cell.styles.halign = 'right';
+          if (d.section !== 'body') return;
+          const k = gk[d.row.index];
+          if (k === 'aporte') { d.cell.styles.fillColor = [55, 71, 79]; d.cell.styles.textColor = 255; d.cell.styles.fontStyle = 'bold'; }
+          else if (k === 'venta') { d.cell.styles.fillColor = [13, 74, 42]; d.cell.styles.textColor = 255; d.cell.styles.fontStyle = 'bold'; }
+          else if (k === 'grp') { d.cell.styles.fillColor = [241, 248, 244]; d.cell.styles.fontStyle = 'bold'; }
+        }
+      });
+      let y = doc.lastAutoTable.finalY;
+      if (R.sinTarifa && R.sinTarifa.length) {
+        doc.setFont('helvetica', 'italic'); doc.setFontSize(7); doc.setTextColor(183, 28, 28);
+        doc.text(T('Sin tarifa de venta en el período: ' + R.sinTarifa.join(', ')), 10, y + 3.5); y += 5;
       }
-    });
-    if (R.sinTarifa && R.sinTarifa.length) {
-      doc.setFont('helvetica', 'italic'); doc.setFontSize(7.5); doc.setTextColor(183, 28, 28);
-      doc.text('Sin tarifa de venta en el período: ' + R.sinTarifa.join(', '), 10, doc.lastAutoTable.finalY + 5);
+      return y;
+    };
+    let sc = 1;
+    for (let i = 0; i <= 8; i++) {
+      sc = 1 - i * 0.05;
+      const probe = mkDoc(), y = drawMain(probe, sc);
+      if (probe.internal.getNumberOfPages() === 1 && y <= LIM) break;
     }
-    // Seguimiento diario
-    doc.addPage(); band('Seguimiento diario — ¿gano o pierdo?', R.periodo + ' · ' + this._sub(R));
+    const doc = mkDoc(); drawMain(doc, sc);
+
+    // Hoja 2: seguimiento diario (también ajustado a una sola página)
     const D = this.rowsDia(R), n = D.head.length;
-    doc.autoTable({
-      startY: 25, head: [D.head],
-      body: D.body.map(v => v.map((x, i) => i === 0 ? x : (x === null ? '—' : i === 1 ? Math.round(x).toLocaleString('en-US') : usd(x)))),
-      foot: [D.foot.map((x, i) => i === 0 ? x : i === 1 ? Math.round(x).toLocaleString('en-US') : usd(x))],
-      theme: 'grid', margin: { left: 10, right: 10 }, showFoot: 'lastPage',
-      styles: { fontSize: 7.5, cellPadding: 0.9, lineColor: [217, 222, 227], lineWidth: 0.1, halign: 'right' },
-      headStyles: { fillColor: [26, 122, 74], textColor: 255, fontStyle: 'bold' },
-      footStyles: { fillColor: [55, 71, 79], textColor: 255, fontStyle: 'bold' },
-      columnStyles: { 0: { halign: 'left' } },
-      didParseCell: d => {
-        if (d.section === 'head' && d.column.index === 0) d.cell.styles.halign = 'left';
-        if (d.section === 'foot' && d.column.index === 0) d.cell.styles.halign = 'left';
-        if (d.section !== 'body') return;
-        const raw = D.body[d.row.index][d.column.index];
-        if (d.column.index === n - 1) { d.cell.styles.fontStyle = 'bold'; d.cell.styles.fillColor = raw >= 0 ? [227, 242, 253] : [255, 235, 238]; d.cell.styles.textColor = raw >= 0 ? [27, 94, 32] : [183, 28, 28]; }
-        else if (d.column.index >= 2 && typeof raw === 'number' && raw < 0) d.cell.styles.textColor = [183, 28, 28];
-      }
-    });
+    const dBody = D.body.map(v => v.map((x, i) => i === 0 ? x : (x === null ? '—' : i === 1 ? Math.round(x).toLocaleString('en-US') : usd(x))));
+    const dFoot = [D.foot.map((x, i) => i === 0 ? x : i === 1 ? Math.round(x).toLocaleString('en-US') : usd(x))];
+    const drawDia = (dc, s2) => {
+      band(dc, 'Seguimiento diario — ¿gano o pierdo?', R.periodo + ' · ' + this._sub(R));
+      dc.autoTable({
+        startY: 25, head: [D.head.map(T)], body: dBody, foot: dFoot,
+        theme: 'grid', margin: { left: 10, right: 10 }, showFoot: 'lastPage',
+        styles: { fontSize: 7.5 * s2, cellPadding: 0.9 * s2, lineColor: [217, 222, 227], lineWidth: 0.1, halign: 'right' },
+        headStyles: { fillColor: [26, 122, 74], textColor: 255, fontStyle: 'bold' },
+        footStyles: { fillColor: [55, 71, 79], textColor: 255, fontStyle: 'bold' },
+        columnStyles: { 0: { halign: 'left' } },
+        didParseCell: d => {
+          if (d.section === 'head' && d.column.index === 0) d.cell.styles.halign = 'left';
+          if (d.section === 'foot' && d.column.index === 0) d.cell.styles.halign = 'left';
+          if (d.section !== 'body') return;
+          const raw = D.body[d.row.index][d.column.index];
+          if (d.column.index === n - 1) { d.cell.styles.fontStyle = 'bold'; d.cell.styles.fillColor = raw >= 0 ? [227, 242, 253] : [255, 235, 238]; d.cell.styles.textColor = raw >= 0 ? [27, 94, 32] : [183, 28, 28]; }
+          else if (d.column.index >= 2 && typeof raw === 'number' && raw < 0) d.cell.styles.textColor = [183, 28, 28];
+        }
+      });
+      return dc.lastAutoTable.finalY;
+    };
+    let s2 = 1;
+    for (let i = 0; i <= 8; i++) {
+      s2 = 1 - i * 0.05;
+      const probe = mkDoc(), y = drawDia(probe, s2);
+      if (probe.internal.getNumberOfPages() === 1 && y <= LIM) break;
+    }
+    doc.addPage(); drawDia(doc, s2);
+
     // Pie con paginación
     const pc = doc.internal.getNumberOfPages();
-    for (let i = 1; i <= pc; i++) { doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(130); doc.text('Sistema de Trazabilidad PDC · Página ' + i + ' de ' + pc, W / 2, doc.internal.pageSize.getHeight() - 5, { align: 'center' }); }
+    for (let i = 1; i <= pc; i++) { doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(130); doc.text('Sistema de Trazabilidad PDC · Página ' + i + ' de ' + pc, W / 2, 205, { align: 'center' }); }
     doc.save(`Informe_Costos_por_UN_${R.archivo}.pdf`);
   }
 };
