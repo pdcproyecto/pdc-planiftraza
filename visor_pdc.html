@@ -522,12 +522,16 @@
   <!-- Filtros Lámina 12: Informe de Costos por UN -->
   <div id="sb-filters-12" class="sb-filters" style="display:none">
     <div class="sb-section">Período</div>
-    <div class="sb-label">Año</div>
-    <select id="f12-anio" class="sb-select" onchange="VisorUN.load()">
-      <option>2026</option><option>2027</option><option>2025</option>
+    <div class="sb-label">Atajo</div>
+    <select id="f12-atajo" class="sb-select" onchange="VisorUN.atajo()">
+      <option value="mes">Este mes</option><option value="mesant">Mes anterior</option>
+      <option value="7">Últimos 7 días</option><option value="30">Últimos 30 días</option>
+      <option value="anio">Año a la fecha</option><option value="custom">Personalizado</option>
     </select>
-    <div class="sb-label">Mes</div>
-    <select id="f12-mes" class="sb-select" onchange="VisorUN.load()"><option value="1">Enero</option><option value="2">Febrero</option><option value="3">Marzo</option><option value="4">Abril</option><option value="5">Mayo</option><option value="6">Junio</option><option value="7">Julio</option><option value="8">Agosto</option><option value="9">Septiembre</option><option value="10">Octubre</option><option value="11">Noviembre</option><option value="12">Diciembre</option></select>
+    <div class="sb-label">Desde</div>
+    <input type="date" id="f12-desde" class="sb-select" onchange="VisorUN.custom()">
+    <div class="sb-label">Hasta</div>
+    <input type="date" id="f12-hasta" class="sb-select" onchange="VisorUN.custom()">
     <button class="sb-btn" style="margin-top:10px" onclick="VisorUN.load()">↺ Cargar</button>
     <div class="sb-section" style="margin-top:12px">Exportar</div>
     <button class="sb-btn" style="background:#1565c0;color:#fff;border-color:#1565c0" onclick="VisorUN.excel()">📊 Excel</button>
@@ -1496,8 +1500,10 @@
       <div id="g12-content" style="display:none">
         <div id="g12-kpis" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px"></div>
         <div id="g12-note" style="font-size:10px;color:#5f6368;line-height:1.5;margin-bottom:8px"></div>
-        <div style="font-size:10px;font-weight:700;color:#1e2b14;letter-spacing:.5px;text-transform:uppercase;margin-bottom:4px">Aporte del mes por unidad de negocio</div>
+        <div style="font-size:10px;font-weight:700;color:#1e2b14;letter-spacing:.5px;text-transform:uppercase;margin-bottom:4px">Aporte por unidad de negocio</div>
         <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:11px"><thead id="g12-res-head"></thead><tbody id="g12-res-body"></tbody></table></div>
+        <div style="font-size:10px;font-weight:700;color:#1e2b14;letter-spacing:.5px;text-transform:uppercase;margin:14px 0 4px">Bloque global — monto, US$/kg y % de venta</div>
+        <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:11px"><thead id="g12-glob-head"></thead><tbody id="g12-glob-body"></tbody></table></div>
         <div style="font-size:10px;font-weight:700;color:#1e2b14;letter-spacing:.5px;text-transform:uppercase;margin:14px 0 4px">Seguimiento diario — ¿gano o pierdo?</div>
         <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:11px"><thead id="g12-dia-head"></thead><tbody id="g12-dia-body"></tbody><tfoot id="g12-dia-foot"></tfoot></table></div>
       </div>
@@ -3883,6 +3889,7 @@ const InformeUNLib = {
     ['embalaje','Materiales de embalaje'], ['insumos','Insumos'],
     ['otros_mat','Otros materiales'], ['impl_seg','Implementos de seguridad']
   ],
+  _GL_KEYS: ['cdv_serv','cdf','ci','gf','cdf_mod2','cdf_mat','cdf_sum','cdf_serv','ci_mo','ci_mat','ci_serv','gf_op','gf_adm','gf_vta'],
   _norm(s) {
     return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase()
       .replace(/[\/\-_]+/g,' ').split(/\s+/).filter(Boolean).map(w=>w.replace(/s$/,'')).join(' ');
@@ -3902,24 +3909,32 @@ const InformeUNLib = {
     return (best ? (parseFloat(g[best]) || 0) : 0) + (parseFloat(g._general) || 0);
   },
 
-  _compute(d, rr, anio, mes) {
-    const rates = rr.rates;
+  _emptyUN() { return { kg_exp:0, kg_proc:0, venta:0, mod_plan:0, mod_alim:0, mod_trans:0, mats:{}, matTot:0, aporte:0 }; },
+
+  // Modo mes (anio, mes) o rango (desde/hasta 'YYYY-MM-DD')
+  _compute(d, rr, anio, mes, desde, hasta) {
+    const rates = rr.rates, rango = !!(desde && hasta);
     const uns = {}; // proceso → {nombre, cultivo, proc}
     d.ind.forEach(r => { if (!uns[r.proceso]) uns[r.proceso] = { nombre: r.proceso, cultivo: r.cultivo, proc: r.proc }; });
+    const tarDe = (fecha, proceso) => {
+      const tm = d.tarifasMes && d.tarifasMes[String(fecha).substring(0, 7)];
+      return ((tm || d.tarifas || {})[proceso]) || 0;
+    };
+    const sinTar = {};
     const calcRow = r => {
-      const un = uns[r.proceso], tar = d.tarifas[r.proceso] || 0;
+      const un = uns[r.proceso], tar = tarDe(r.fecha, r.proceso);
+      if (r.kg_exp > 0 && !(tar > 0)) sinTar[r.proceso] = true;
       const venta = r.kg_exp * tar;
       const mod = r.mod_plan + r.mod_alim + r.mod_trans;
       const mats = {}; let matTot = 0;
       this._GRUPOS_MAT.forEach(([g]) => { const v = r.kg_exp * this._rate(rates, g, un); mats[g] = v; matTot += v; });
       return { venta, mod, mats, matTot, aporte: venta - mod - matTot };
     };
-    // Acumulado mensual por UN
     const mensual = {};
     const dias = {}; // fecha → {porUN:{proceso:aporte}, kg, aporteTot}
     d.ind.forEach(r => {
       const c = calcRow(r);
-      if (!mensual[r.proceso]) mensual[r.proceso] = { kg_exp:0, kg_proc:0, venta:0, mod_plan:0, mod_alim:0, mod_trans:0, mats:{}, matTot:0, aporte:0 };
+      if (!mensual[r.proceso]) mensual[r.proceso] = this._emptyUN();
       const m = mensual[r.proceso];
       m.kg_exp += r.kg_exp; m.kg_proc += r.kg_proc; m.venta += c.venta;
       m.mod_plan += r.mod_plan; m.mod_alim += r.mod_alim; m.mod_trans += r.mod_trans;
@@ -3932,7 +3947,7 @@ const InformeUNLib = {
     // Alquiler de equipos por cultivo (monto mensual del Forecast) → se reparte por día y se resta a cada UN
     const gl0 = d.global || {};
     const fechas0 = Array.from(new Set([...Object.keys(dias), ...Object.keys(gl0)])).sort();
-    const alqUN = {}; // proceso → monto mensual
+    const alqBest = {}; // proceso → clave del monto en el Forecast
     const mm = rr.alqMontos;
     if (mm) {
       Object.keys(uns).forEach(p => {
@@ -3944,18 +3959,22 @@ const InformeUNLib = {
           const s = (nk === nBoth || nk === nProc) ? 2 : (nk === nCult ? 1 : 0);
           if (s > bs) { bs = s; best = k; }
         });
-        const monto = best ? (parseFloat((mm[best]||[])[mes-1]) || 0) : 0;
-        if (monto) alqUN[p] = monto;
+        if (best) alqBest[p] = best;
       });
     }
-    const diasMes = d.dias_mes || new Date(anio, mes, 0).getDate();
     const alqDia = {}; // fecha → total asignado
-    if (Object.keys(alqUN).length) {
+    let conAlq = false;
+    if (Object.keys(alqBest).length) {
       fechas0.forEach(f => {
-        if (!dias[f]) dias[f] = { porUN:{}, kg:0, aporteTot:0 };
-        Object.keys(alqUN).forEach(p => {
-          const a = alqUN[p] / diasMes;
-          if (!mensual[p]) mensual[p] = { kg_exp:0, kg_proc:0, venta:0, mod_plan:0, mod_alim:0, mod_trans:0, mats:{}, matTot:0, aporte:0 };
+        const fy = parseInt(f.substring(0, 4)), fm = parseInt(f.substring(5, 7));
+        const dm = new Date(fy, fm, 0).getDate();
+        Object.keys(alqBest).forEach(p => {
+          const monto = parseFloat((mm[alqBest[p]] || [])[fm - 1]) || 0;
+          if (!monto) return;
+          conAlq = true;
+          if (!dias[f]) dias[f] = { porUN:{}, kg:0, aporteTot:0 };
+          const a = monto / dm;
+          if (!mensual[p]) mensual[p] = this._emptyUN();
           mensual[p].alq = (mensual[p].alq||0) + a; mensual[p].aporte -= a;
           dias[f].porUN[p] = (dias[f].porUN[p]||0) - a; dias[f].aporteTot -= a;
           alqDia[f] = (alqDia[f]||0) + a;
@@ -3965,21 +3984,30 @@ const InformeUNLib = {
     const orden = Object.keys(mensual).sort((a,b) => mensual[b].aporte - mensual[a].aporte);
     // Globales (sin el alquiler ya asignado a cada UN, para no duplicar)
     const gl = {};
+    const base = {}; this._GL_KEYS.forEach(k => base[k] = 0); base.alq8 = 0; base.alq20 = 0;
     fechas0.forEach(f => {
-      const g = Object.assign({ cdv_serv:0, cdf:0, ci:0, gf:0, alq8:0, alq20:0 }, gl0[f] || {});
+      const g = Object.assign({}, base, gl0[f] || {});
       let asign = alqDia[f] || 0;
       const r8 = Math.min(asign, g.alq8||0); asign -= r8;
       const r20 = Math.min(asign, g.alq20||0);
-      g.cdv_serv -= r8; g.cdf -= r20;
+      g.cdv_serv -= r8; g.cdf -= r20; g.cdf_serv -= r20;
       gl[f] = g;
     });
     const fechas = fechas0;
-    const glTot = { cdv_serv:0, cdf:0, ci:0, gf:0 };
-    fechas.forEach(f => { const g = gl[f] || {}; Object.keys(glTot).forEach(k => glTot[k] += g[k]||0); });
+    const glTot = {}; this._GL_KEYS.forEach(k => glTot[k] = 0);
+    fechas.forEach(f => { const g = gl[f] || {}; this._GL_KEYS.forEach(k => glTot[k] += g[k]||0); });
     const aporteTot = orden.reduce((s,k) => s + mensual[k].aporte, 0);
-    const sinTarifa = orden.filter(k => !(d.tarifas[k] > 0));
+    const kgTot = orden.reduce((s,k) => s + mensual[k].kg_exp, 0);
+    const ventaTot = orden.reduce((s,k) => s + mensual[k].venta, 0);
+    const sinTarifa = orden.filter(k => sinTar[k]);
     const modTot = orden.reduce((s,k) => s + mensual[k].mod_plan + mensual[k].mod_alim + mensual[k].mod_trans, 0);
-    this._res = { anio, mes, orden, mensual, dias, fechas, gl, glTot, aporteTot, sinTarifa, modTot, tarifas: d.tarifas, fcName: rr.name, tieneTasas: !!rates, conAlq: Object.keys(alqUN).length > 0 };
+    const fdm = v => { const p = String(v).split('-'); return p[2] + '/' + p[1] + '/' + p[0]; };
+    const periodo = rango ? (desde === hasta ? fdm(desde) : fdm(desde) + ' al ' + fdm(hasta)) : this._MESES[mes - 1] + ' ' + anio;
+    const archivo = rango ? desde + '_a_' + hasta : anio + '_' + String(mes).padStart(2, '0');
+    this._res = { anio, mes, desde: rango ? desde : '', hasta: rango ? hasta : '', esRango: rango, periodo, archivo,
+      orden, mensual, dias, fechas, gl, glTot, aporteTot, kgTot, ventaTot, sinTarifa, modTot, tarifas: d.tarifas,
+      fcName: rr.name, tieneTasas: !!rates, conAlq };
+    return this._res;
   },
 
   _MESES: ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'],
@@ -3992,13 +4020,16 @@ const InformeUNLib = {
     });
   },
 
-  // ── Modelo de filas (compartido por Excel y PDF) ──
-  // kind: num | venta | sub | dir | aporte | ratio
+  _etqRes(R) { return R.esRango ? 'RESULTADO DEL PERÍODO' : 'RESULTADO DEL MES'; },
+
+  // ── Modelo de filas (compartido por portal, Excel y PDF) ──
+  // kind: num | venta | sub | dir | aporte | ratio | hdr
   rowsUN(R) {
     const cols = R.orden, M = R.mensual;
     const sum = fn => cols.reduce((s, c) => s + fn(M[c]), 0);
     const rows = [];
     const add = (lbl, fn, kind, fmt, indent) => rows.push({ lbl, v: cols.map(c => fn(M[c])), t: sum(fn), kind, fmt: fmt || 'usd', indent: !!indent });
+    const dirFn = m => m.mod_plan + m.mod_alim + m.mod_trans + m.matTot + (m.alq || 0);
     add('Kg procesados', m => m.kg_proc, 'num', 'kg');
     add('Kg exportables', m => m.kg_exp, 'num', 'kg');
     add('Venta', m => m.venta, 'venta');
@@ -4007,23 +4038,49 @@ const InformeUNLib = {
     add('(−) MOD I — Transporte', m => m.mod_trans, 'sub', 'usd', true);
     this._GRUPOS_MAT.forEach(([g, l]) => add('(−) ' + l, m => (m.mats && m.mats[g]) || 0, 'sub', 'usd', true));
     if (R.conAlq) add('(−) Alquiler de equipos (por cultivo)', m => m.alq || 0, 'sub', 'usd', true);
-    add('Total costos directos atribuibles', m => m.mod_plan + m.mod_alim + m.mod_trans + m.matTot + (m.alq || 0), 'dir');
+    add('Total costos directos atribuibles', dirFn, 'dir');
     add('= APORTE (cubre indirectos y gastos)', m => m.aporte, 'aporte');
-    const apKg = (a, k) => k > 0 ? a / k : null, apPct = (a, v) => v > 0 ? a / v : null;
-    rows.push({ lbl: 'Aporte por kg exportable (US$/kg)', v: cols.map(c => apKg(M[c].aporte, M[c].kg_exp)), t: apKg(sum(m => m.aporte), sum(m => m.kg_exp)), kind: 'ratio', fmt: 'usdkg', indent: true });
-    rows.push({ lbl: 'Aporte % de venta', v: cols.map(c => apPct(M[c].aporte, M[c].venta)), t: apPct(sum(m => m.aporte), sum(m => m.venta)), kind: 'ratio', fmt: 'pct', indent: true });
+    const rat = (a, b) => b > 0 ? a / b : null;
+    const addRatio = (lbl, fnA, fnB, fmt) => rows.push({ lbl, v: cols.map(c => rat(fnA(M[c]), fnB(M[c]))), t: rat(sum(fnA), sum(fnB)), kind: 'ratio', fmt, indent: true });
+    addRatio('Aporte por kg exportable (US$/kg)', m => m.aporte, m => m.kg_exp, 'usdkg');
+    addRatio('Aporte % de venta', m => m.aporte, m => m.venta, 'pct');
+    // Costos directos por kg exportable
+    rows.push({ lbl: 'Costos directos atribuibles por kg exportable (US$/kg)', v: cols.map(() => null), t: null, kind: 'hdr', fmt: 'usdkg' });
+    const kgF = m => m.kg_exp;
+    addRatio('MOD I — Planilla', m => m.mod_plan, kgF, 'usdkg');
+    addRatio('MOD I — Alimentación', m => m.mod_alim, kgF, 'usdkg');
+    addRatio('MOD I — Transporte', m => m.mod_trans, kgF, 'usdkg');
+    this._GRUPOS_MAT.forEach(([g, l]) => addRatio(l, m => (m.mats && m.mats[g]) || 0, kgF, 'usdkg'));
+    if (R.conAlq) addRatio('Alquiler de equipos (por cultivo)', m => m.alq || 0, kgF, 'usdkg');
+    rows.push({ lbl: 'Total costos directos atribuibles (US$/kg)', v: cols.map(c => rat(dirFn(M[c]), M[c].kg_exp)), t: rat(sum(dirFn), sum(kgF)), kind: 'dir', fmt: 'usdkg' });
+    addRatio('Costos directos atribuibles % de venta', dirFn, m => m.venta, 'pct');
     return rows;
   },
 
+  // Bloque global: monto (negativo si es costo), US$/kg exportable y % de la venta total
   rowsGlobal(R) {
-    const g = R.glTot, res = R.aporteTot - g.cdv_serv - g.cdf - g.ci - g.gf;
+    const g = R.glTot, kg = R.kgTot, vt = R.ventaTot;
+    const mk = (lbl, t, kind, indent) => ({ lbl, t, kg: kg > 0 ? t / kg : null, pct: vt > 0 ? t / vt : null, kind: kind || 'sub', indent: indent || 0 });
+    const totCostos = g.cdv_serv + g.cdf + g.ci + g.gf;
     return [
-      { lbl: 'Aporte total de las UN', t: R.aporteTot, kind: 'sub' },
-      { lbl: '(−) Servicios directos variables (alquiler y otros)', t: -g.cdv_serv, kind: 'sub' },
-      { lbl: '(−) Costo directo fijo (MOD II, suministros, servicios)', t: -g.cdf, kind: 'sub' },
-      { lbl: '(−) Costos indirectos', t: -g.ci, kind: 'sub' },
-      { lbl: '(−) Gastos fijos', t: -g.gf, kind: 'sub' },
-      { lbl: '= RESULTADO DEL MES', t: res, kind: 'aporte' }
+      mk('Venta total', vt, 'venta'),
+      mk('Aporte total de las UN', R.aporteTot, 'sub'),
+      mk('(−) Servicios directos variables (alquiler y otros)', -g.cdv_serv, 'sub'),
+      mk('(−) Costo directo fijo', -g.cdf, 'grp'),
+      mk('MOD II (planilla, alimentación, transporte)', -g.cdf_mod2, 'sub', 1),
+      mk('Materiales varios', -g.cdf_mat, 'sub', 1),
+      mk('Suministros (energía, agua, combustibles)', -g.cdf_sum, 'sub', 1),
+      mk('Servicios (transporte, alquileres, otros)', -g.cdf_serv, 'sub', 1),
+      mk('(−) Costos indirectos', -g.ci, 'grp'),
+      mk('Mano de obra indirecta (MOIV)', -g.ci_mo, 'sub', 1),
+      mk('Materiales, repuestos y otros', -g.ci_mat, 'sub', 1),
+      mk('Servicios indirectos y auditoría', -g.ci_serv, 'sub', 1),
+      mk('(−) Gastos fijos', -g.gf, 'grp'),
+      mk('Gastos de operaciones', -g.gf_op, 'sub', 1),
+      mk('Gastos de administración', -g.gf_adm, 'sub', 1),
+      mk('Gastos de ventas', -g.gf_vta, 'sub', 1),
+      mk('Total costos y gastos globales', -totCostos, 'grp'),
+      mk('= ' + this._etqRes(R), R.aporteTot - totCostos, 'aporte')
     ];
   },
 
@@ -4041,7 +4098,7 @@ const InformeUNLib = {
     return { head, body, foot };
   },
 
-  _titulo(R) { return 'Informe de Costos por UN — ' + this._MESES[R.mes - 1] + ' ' + R.anio; },
+  _titulo(R) { return 'Informe de Costos por UN — ' + R.periodo; },
   _sub(R) { return 'Packing del Carmen SAC · Cifras en US$' + (R.fcName ? ' · Forecast: ' + R.fcName : ''); },
 
   _download(blob, name) {
@@ -4052,7 +4109,7 @@ const InformeUNLib = {
   // ── Excel con formato ──
   async exportExcel(R) {
     await this._loadScript('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js', () => typeof ExcelJS !== 'undefined');
-    const cols = R.orden, nC = cols.length + 2;
+    const cols = R.orden, nC = cols.length + 2, nW = Math.max(nC, 4);
     const wb = new ExcelJS.Workbook(); wb.creator = 'PDC'; wb.created = new Date();
     const FILL = c => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + c } });
     const thin = { style: 'thin', color: { argb: 'FFD9DEE3' } };
@@ -4064,16 +4121,18 @@ const InformeUNLib = {
       dir:    { fill: '1A7A4A', font: { bold: true, color: { argb: 'FFFFFFFF' } } },
       aporte: { fill: '37474F', font: { bold: true, color: { argb: 'FFFFFFFF' } } },
       ratio:  { fill: 'F5F7F8', font: { italic: true, color: { argb: 'FF5F6368' } } },
+      hdr:    { fill: 'ECEFF1', font: { bold: true, color: { argb: 'FF37474F' } } },
+      grp:    { fill: 'F1F8F4', font: { bold: true, color: { argb: 'FF202124' } } },
       num:    { fill: null, font: { color: { argb: 'FF202124' } } },
       sub:    { fill: null, font: { color: { argb: 'FF202124' } } }
     };
 
     // ── Hoja 1 ──
     const ws = wb.addWorksheet('Aporte por UN', { views: [{ state: 'frozen', xSplit: 1, ySplit: 4, showGridLines: false }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
-    ws.getColumn(1).width = 52; for (let i = 2; i <= nC; i++) ws.getColumn(i).width = 20;
-    ws.mergeCells(1, 1, 1, nC); const t1 = ws.getCell(1, 1); t1.value = this._titulo(R);
+    ws.getColumn(1).width = 56; for (let i = 2; i <= nW; i++) ws.getColumn(i).width = 20;
+    ws.mergeCells(1, 1, 1, nW); const t1 = ws.getCell(1, 1); t1.value = this._titulo(R);
     t1.font = { bold: true, size: 16, color: { argb: 'FFFFFFFF' } }; t1.fill = FILL('0D4A2A'); t1.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(1).height = 30;
-    ws.mergeCells(2, 1, 2, nC); const t2 = ws.getCell(2, 1); t2.value = this._sub(R);
+    ws.mergeCells(2, 1, 2, nW); const t2 = ws.getCell(2, 1); t2.value = this._sub(R);
     t2.font = { italic: true, size: 10, color: { argb: 'FF5F6368' } }; t2.alignment = { indent: 1 }; ws.getRow(2).height = 18;
     const hr = ws.getRow(4); hr.height = 24;
     ['Concepto', ...cols, 'TOTAL'].forEach((h, i) => {
@@ -4084,6 +4143,10 @@ const InformeUNLib = {
     let r = 5;
     this.rowsUN(R).forEach(row => {
       const st = STY[row.kind], filled = !!st.fill, rw = ws.getRow(r++); rw.height = filled ? 20 : 17;
+      if (row.kind === 'hdr') {
+        ws.mergeCells(rw.number, 1, rw.number, nC);
+        const a = rw.getCell(1); a.value = row.lbl; a.font = st.font; a.fill = FILL(st.fill); a.alignment = { indent: 1, vertical: 'middle' }; a.border = BORDER; return;
+      }
       const a = rw.getCell(1); a.value = row.lbl; a.font = st.font; a.border = BORDER; a.alignment = { indent: row.indent ? 3 : 1, vertical: 'middle' };
       if (st.fill) a.fill = FILL(st.fill);
       [...row.v, row.t].forEach((v, i) => {
@@ -4094,24 +4157,30 @@ const InformeUNLib = {
       });
     });
     r++;
-    ws.mergeCells(r, 1, r, nC); const gh = ws.getCell(r, 1); gh.value = 'BLOQUE GLOBAL (no atribuible por cultivo)';
+    ws.mergeCells(r, 1, r, nW); const gh = ws.getCell(r, 1); gh.value = 'BLOQUE GLOBAL (no atribuible por cultivo) — % sobre la venta total y US$ por kg exportable';
     gh.font = { bold: true, color: { argb: 'FF37474F' } }; gh.fill = FILL('ECEFF1'); gh.alignment = { indent: 1 }; ws.getRow(r).height = 20; r++;
+    const gHead = ws.getRow(r++); gHead.height = 20;
+    ['Concepto', 'US$', 'US$/kg exportable', '% de venta'].forEach((h, i) => {
+      const c = gHead.getCell(i + 1); c.value = h; c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = FILL('1A7A4A'); c.border = BORDER;
+      c.alignment = { horizontal: i === 0 ? 'left' : 'right', indent: i === 0 ? 1 : 0 };
+    });
     this.rowsGlobal(R).forEach(row => {
       const st = STY[row.kind], filled = !!st.fill, rw = ws.getRow(r++); rw.height = filled ? 22 : 17;
-      for (let i = 1; i <= nC; i++) { const c = rw.getCell(i); c.border = BORDER; if (st.fill) c.fill = FILL(st.fill); }
-      const a = rw.getCell(1); a.value = row.lbl; a.font = st.font; a.alignment = { indent: row.kind === 'aporte' ? 1 : 3, vertical: 'middle' };
-      const v = rw.getCell(nC); v.value = Math.round(row.t * 100) / 100; v.numFmt = filled ? F_USDW : F_USD; v.font = Object.assign({}, st.font, { bold: true }); v.alignment = { horizontal: 'right', vertical: 'middle' };
+      for (let i = 1; i <= 4; i++) { const c = rw.getCell(i); c.border = BORDER; if (st.fill) c.fill = FILL(st.fill); }
+      const a = rw.getCell(1); a.value = row.lbl; a.font = st.font; a.alignment = { indent: row.indent ? 4 : 1, vertical: 'middle' };
+      const vv = [[2, row.t, filled ? F_USDW : F_USD], [3, row.kg, F_USDKG], [4, row.pct, F_PCT]];
+      vv.forEach(([ci, val, nf]) => { const c = rw.getCell(ci); c.value = val === null ? '—' : Math.round(val * 100000) / 100000; c.numFmt = nf; c.font = Object.assign({}, st.font, { bold: true }); c.alignment = { horizontal: 'right', vertical: 'middle' }; });
     });
     if (R.sinTarifa && R.sinTarifa.length) {
-      r++; ws.mergeCells(r, 1, r, nC); const n = ws.getCell(r, 1);
-      n.value = 'Sin tarifa de venta en este mes: ' + R.sinTarifa.join(', '); n.font = { italic: true, color: { argb: 'FFB71C1C' } }; n.alignment = { indent: 1 };
+      r++; ws.mergeCells(r, 1, r, nW); const n = ws.getCell(r, 1);
+      n.value = 'Sin tarifa de venta en el período: ' + R.sinTarifa.join(', '); n.font = { italic: true, color: { argb: 'FFB71C1C' } }; n.alignment = { indent: 1 };
     }
 
     // ── Hoja 2: seguimiento diario ──
     const D = this.rowsDia(R), nD = D.head.length;
     const w2 = wb.addWorksheet('Seguimiento diario', { views: [{ state: 'frozen', xSplit: 2, ySplit: 4, showGridLines: false }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
     w2.getColumn(1).width = 10; w2.getColumn(2).width = 13; for (let i = 3; i <= nD; i++) w2.getColumn(i).width = 20;
-    w2.mergeCells(1, 1, 1, nD); const s1 = w2.getCell(1, 1); s1.value = 'Seguimiento diario — ¿gano o pierdo? · ' + this._MESES[R.mes - 1] + ' ' + R.anio;
+    w2.mergeCells(1, 1, 1, nD); const s1 = w2.getCell(1, 1); s1.value = 'Seguimiento diario — ¿gano o pierdo? · ' + R.periodo;
     s1.font = { bold: true, size: 16, color: { argb: 'FFFFFFFF' } }; s1.fill = FILL('0D4A2A'); s1.alignment = { vertical: 'middle', indent: 1 }; w2.getRow(1).height = 30;
     w2.mergeCells(2, 1, 2, nD); const s2 = w2.getCell(2, 1); s2.value = this._sub(R); s2.font = { italic: true, size: 10, color: { argb: 'FF5F6368' } }; s2.alignment = { indent: 1 };
     const h2 = w2.getRow(4); h2.height = 32;
@@ -4137,7 +4206,7 @@ const InformeUNLib = {
       c.border = BORDER; if (i > 0) { c.numFmt = i === 1 ? F_KG : F_USDW; c.alignment = { horizontal: 'right' }; }
     });
     const buf = await wb.xlsx.writeBuffer();
-    this._download(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `Informe_Costos_por_UN_${R.anio}_${String(R.mes).padStart(2, '0')}.xlsx`);
+    this._download(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `Informe_Costos_por_UN_${R.archivo}.xlsx`);
   },
 
   // ── PDF (A4 horizontal) ──
@@ -4157,7 +4226,7 @@ const InformeUNLib = {
     band(this._titulo(R), this._sub(R));
     // KPIs
     const g = R.glTot, res = R.aporteTot - g.cdv_serv - g.cdf - g.ci - g.gf;
-    const kp = [['APORTE DE LAS UN', R.aporteTot, [38, 196, 113]], ['COSTOS GLOBALES (CD FIJO + SERV.)', -(g.cdv_serv + g.cdf), [21, 101, 192]], ['INDIRECTOS + GASTOS', -(g.ci + g.gf), [230, 81, 0]], ['RESULTADO DEL MES', res, res >= 0 ? [27, 94, 32] : [183, 28, 28]]];
+    const kp = [['APORTE DE LAS UN', R.aporteTot, [38, 196, 113]], ['COSTOS GLOBALES (CD FIJO + SERV.)', -(g.cdv_serv + g.cdf), [21, 101, 192]], ['INDIRECTOS + GASTOS', -(g.ci + g.gf), [230, 81, 0]], [this._etqRes(R), res, res >= 0 ? [27, 94, 32] : [183, 28, 28]]];
     const bw = (W - 20 - 9) / 4;
     kp.forEach((k, i) => {
       const x = 10 + i * (bw + 3);
@@ -4168,7 +4237,7 @@ const InformeUNLib = {
     });
     // Tabla por UN
     const rows = this.rowsUN(R), kinds = rows.map(x => x.kind);
-    const body = rows.map(x => [(x.indent ? '    ' : '') + x.lbl, ...x.v.map(v => fm(v, x.fmt)), fm(x.t, x.fmt)]);
+    const body = rows.map(x => x.kind === 'hdr' ? [x.lbl, ...cols.map(() => ''), ''] : [(x.indent ? '    ' : '') + x.lbl, ...x.v.map(v => fm(v, x.fmt)), fm(x.t, x.fmt)]);
     const FILLS = { venta: [13, 74, 42], dir: [26, 122, 74], aporte: [55, 71, 79] };
     doc.autoTable({
       startY: 43, head: [['Concepto', ...cols, 'TOTAL']], body, theme: 'grid', margin: { left: 10, right: 10 },
@@ -4179,6 +4248,7 @@ const InformeUNLib = {
         if (d.section === 'head' && d.column.index === 0) d.cell.styles.halign = 'left';
         if (d.section !== 'body') return;
         const k = kinds[d.row.index];
+        if (k === 'hdr') { d.cell.styles.fillColor = [236, 239, 241]; d.cell.styles.textColor = [55, 71, 79]; d.cell.styles.fontStyle = 'bold'; return; }
         if (FILLS[k]) { d.cell.styles.fillColor = FILLS[k]; d.cell.styles.textColor = 255; d.cell.styles.fontStyle = 'bold'; }
         else if (k === 'ratio') { d.cell.styles.textColor = [95, 99, 104]; d.cell.styles.fontStyle = 'italic'; d.cell.styles.fillColor = [245, 247, 248]; }
         else if (d.column.index === cols.length + 1) d.cell.styles.fillColor = [241, 248, 244];
@@ -4188,23 +4258,27 @@ const InformeUNLib = {
     // Bloque global
     const gr = this.rowsGlobal(R), gk = gr.map(x => x.kind);
     doc.autoTable({
-      startY: doc.lastAutoTable.finalY + 5, head: [['Bloque global (no atribuible por cultivo)', 'US$']], body: gr.map(x => [x.lbl, usd(x.t)]),
-      theme: 'grid', margin: { left: 10, right: 10 }, tableWidth: 150,
+      startY: doc.lastAutoTable.finalY + 5, head: [['Bloque global (no atribuible por cultivo)', 'US$', 'US$/kg exportable', '% de venta']],
+      body: gr.map(x => [(x.indent ? '    ' : '') + x.lbl, usd(x.t), fm(x.kg, 'usdkg'), fm(x.pct, 'pct')]),
+      theme: 'grid', margin: { left: 10, right: 10 }, tableWidth: 190,
       styles: { fontSize: 8, cellPadding: 1.6, lineColor: [217, 222, 227], lineWidth: 0.1 },
-      headStyles: { fillColor: [236, 239, 241], textColor: [55, 71, 79], fontStyle: 'bold' },
-      columnStyles: { 0: { cellWidth: 110 }, 1: { halign: 'right', cellWidth: 40 } },
+      headStyles: { fillColor: [26, 122, 74], textColor: 255, fontStyle: 'bold' },
+      columnStyles: { 0: { cellWidth: 100 }, 1: { halign: 'right', cellWidth: 30 }, 2: { halign: 'right', cellWidth: 30 }, 3: { halign: 'right', cellWidth: 30 } },
       didParseCell: d => {
-        if (d.section === 'head' && d.column.index === 1) d.cell.styles.halign = 'right';
+        if (d.section === 'head' && d.column.index > 0) d.cell.styles.halign = 'right';
         if (d.section !== 'body') return;
-        if (gk[d.row.index] === 'aporte') { d.cell.styles.fillColor = [55, 71, 79]; d.cell.styles.textColor = 255; d.cell.styles.fontStyle = 'bold'; }
+        const k = gk[d.row.index];
+        if (k === 'aporte') { d.cell.styles.fillColor = [55, 71, 79]; d.cell.styles.textColor = 255; d.cell.styles.fontStyle = 'bold'; }
+        else if (k === 'venta') { d.cell.styles.fillColor = [13, 74, 42]; d.cell.styles.textColor = 255; d.cell.styles.fontStyle = 'bold'; }
+        else if (k === 'grp') { d.cell.styles.fillColor = [241, 248, 244]; d.cell.styles.fontStyle = 'bold'; }
       }
     });
     if (R.sinTarifa && R.sinTarifa.length) {
       doc.setFont('helvetica', 'italic'); doc.setFontSize(7.5); doc.setTextColor(183, 28, 28);
-      doc.text('Sin tarifa de venta en este mes: ' + R.sinTarifa.join(', '), 10, doc.lastAutoTable.finalY + 5);
+      doc.text('Sin tarifa de venta en el período: ' + R.sinTarifa.join(', '), 10, doc.lastAutoTable.finalY + 5);
     }
     // Seguimiento diario
-    doc.addPage(); band('Seguimiento diario — ¿gano o pierdo?', this._MESES[R.mes - 1] + ' ' + R.anio + ' · ' + this._sub(R));
+    doc.addPage(); band('Seguimiento diario — ¿gano o pierdo?', R.periodo + ' · ' + this._sub(R));
     const D = this.rowsDia(R), n = D.head.length;
     doc.autoTable({
       startY: 25, head: [D.head],
@@ -4227,7 +4301,7 @@ const InformeUNLib = {
     // Pie con paginación
     const pc = doc.internal.getNumberOfPages();
     for (let i = 1; i <= pc; i++) { doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(130); doc.text('Sistema de Trazabilidad PDC · Página ' + i + ' de ' + pc, W / 2, doc.internal.pageSize.getHeight() - 5, { align: 'center' }); }
-    doc.save(`Informe_Costos_por_UN_${R.anio}_${String(R.mes).padStart(2, '0')}.pdf`);
+    doc.save(`Informe_Costos_por_UN_${R.archivo}.pdf`);
   }
 };
 
@@ -4235,17 +4309,34 @@ const VisorUN = {
   _R: null, _tok: 0,
   _usd(v) { const n = Math.round(v || 0); return (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-US'); },
   _fm(v, k) { if (v === null || v === undefined) return '—'; return k === 'kg' ? Math.round(v).toLocaleString('en-US') : k === 'usdkg' ? (v < 0 ? '-' : '') + '$' + Math.abs(v).toFixed(3) : k === 'pct' ? (v * 100).toFixed(1) + '%' : this._usd(v); },
+  _ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); },
+  _aplicarAtajo(v) {
+    const hoy = new Date(); hoy.setHours(0, 0, 0, 0); let a, b;
+    if (v === 'mes') { a = new Date(hoy.getFullYear(), hoy.getMonth(), 1); b = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0); }
+    else if (v === 'mesant') { a = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1); b = new Date(hoy.getFullYear(), hoy.getMonth(), 0); }
+    else if (v === '7' || v === '30') { b = hoy; a = new Date(hoy); a.setDate(hoy.getDate() - (parseInt(v) - 1)); }
+    else if (v === 'anio') { a = new Date(hoy.getFullYear(), 0, 1); b = hoy; }
+    else return;
+    document.getElementById('f12-desde').value = this._ymd(a);
+    document.getElementById('f12-hasta').value = this._ymd(b);
+  },
+  atajo() { this._aplicarAtajo(document.getElementById('f12-atajo').value); this.load(); },
+  custom() { document.getElementById('f12-atajo').value = 'custom'; this.load(); },
   async load() {
-    const anioEl = document.getElementById('f12-anio'), mesEl = document.getElementById('f12-mes');
-    if (!mesEl._init) { mesEl.value = new Date().getMonth() + 1; mesEl._init = true; }
-    const anio = parseInt(anioEl.value), mes = parseInt(mesEl.value), tok = ++this._tok;
+    const at = document.getElementById('f12-atajo');
+    if (!at._init) { at._init = true; this._aplicarAtajo('mes'); }
+    const desde = document.getElementById('f12-desde').value, hasta = document.getElementById('f12-hasta').value, tok = ++this._tok;
     const ld = document.getElementById('g12-loading'), ct = document.getElementById('g12-content');
+    if (!desde || !hasta) return;
+    if (desde > hasta) { ld.style.display = ''; ld.textContent = 'La fecha "Desde" no puede ser mayor que "Hasta".'; ct.style.display = 'none'; return; }
+    const anio = parseInt(desde.substring(0, 4)), mes = parseInt(desde.substring(5, 7));
     ld.style.display = ''; ld.textContent = 'Cargando…'; ct.style.display = 'none';
     try {
-      const res = await fetch(GAS_URL + '?visor=informeUN&anio=' + anio + '&mes=' + mes);
+      const res = await fetch(GAS_URL + '?visor=informeUN&anio=' + anio + '&mes=' + mes + '&desde=' + desde + '&hasta=' + hasta);
       const j = await res.json(); if (tok !== this._tok) return;
       if (!j.ok) throw new Error(j.error || 'Error');
-      InformeUNLib._compute(j.data, { rates: j.data.rates || null, alqMontos: j.data.alqMontos || null, name: j.data.fcName || '' }, anio, mes);
+      if (j.data.desde !== desde) throw new Error('el servidor aún no tiene el filtro de fechas (publicar la nueva versión del backend)');
+      InformeUNLib._compute(j.data, { rates: j.data.rates || null, alqMontos: j.data.alqMontos || null, name: j.data.fcName || '' }, anio, mes, desde, hasta);
       this._R = InformeUNLib._res; this._draw();
       ld.style.display = 'none'; ct.style.display = '';
     } catch (e) { ld.textContent = 'Error al cargar: ' + e.message; }
@@ -4255,27 +4346,32 @@ const VisorUN = {
     document.getElementById('g12-title').textContent = L._titulo(R);
     const g = R.glTot, res = R.aporteTot - g.cdv_serv - g.cdf - g.ci - g.gf;
     const kpi = (l, v, c) => `<div style="flex:1;min-width:150px;background:#fff;border:1px solid #e0e0e0;border-left:4px solid ${c};border-radius:6px;padding:8px 12px"><div style="font-size:9px;font-weight:700;letter-spacing:.5px;color:${c};text-transform:uppercase">${l}</div><div style="font-size:20px;font-weight:700;color:${v >= 0 ? '#1b5e20' : '#b71c1c'}">${u(v)}</div></div>`;
-    document.getElementById('g12-kpis').innerHTML = kpi('Aporte de las UN', R.aporteTot, '#26C471') + kpi('Costos globales (CD fijo + serv.)', -(g.cdv_serv + g.cdf), '#1565c0') + kpi('Indirectos + Gastos', -(g.ci + g.gf), '#e65100') + kpi('Resultado del mes', res, res >= 0 ? '#1b5e20' : '#b71c1c');
+    document.getElementById('g12-kpis').innerHTML = kpi('Aporte de las UN', R.aporteTot, '#26C471') + kpi('Costos globales (CD fijo + serv.)', -(g.cdv_serv + g.cdf), '#1565c0') + kpi('Indirectos + Gastos', -(g.ci + g.gf), '#e65100') + kpi(R.esRango ? 'Resultado del período' : 'Resultado del mes', res, res >= 0 ? '#1b5e20' : '#b71c1c');
     const notas = [];
     notas.push(R.tieneTasas ? 'Materiales por cultivo según el Forecast activo: <b>' + R.fcName + '</b>.' : '<b style="color:#b71c1c">Sin Forecast activo con tasas por cultivo: materiales en $0.</b>');
-    notas.push('MOD I es el real de INDICADORES por cultivo-proceso. Servicios, MOD II, indirectos y gastos se muestran globales.');
-    if (R.sinTarifa.length) notas.push('<b style="color:#b71c1c">Sin tarifa de venta en este mes:</b> ' + R.sinTarifa.join(', '));
+    notas.push('MOD I es el real de INDICADORES por cultivo-proceso. Servicios, MOD II, indirectos y gastos se muestran globales; sus % son sobre la venta total del período.');
+    if (R.sinTarifa.length) notas.push('<b style="color:#b71c1c">Sin tarifa de venta en el período:</b> ' + R.sinTarifa.join(', '));
     document.getElementById('g12-note').innerHTML = notas.map(n => '• ' + n).join('<br>');
     const th = (t, bg) => `<th style="padding:6px 8px;text-align:right;background:${bg || '#1a7a4a'};color:#fff;font-size:10px;white-space:nowrap">${t}</th>`;
     document.getElementById('g12-res-head').innerHTML = `<tr><th style="padding:6px 8px;text-align:left;background:#1a7a4a;color:#fff;font-size:10px;min-width:230px">Concepto</th>${cols.map(c => th(c)).join('')}${th('TOTAL', '#145e38')}</tr>`;
     const FILL = { venta: '#0d4a2a', dir: '#1a7a4a', aporte: '#37474f' };
     let h = '';
     L.rowsUN(R).forEach(r => {
+      if (r.kind === 'hdr') { h += `<tr><td colspan="${cols.length + 2}" style="padding:6px 8px;background:#eceff1;font-weight:700;font-size:11px;color:#37474f">${r.lbl}</td></tr>`; return; }
       const f = FILL[r.kind], base = f ? `background:${f};color:#fff;font-weight:700;` : (r.kind === 'ratio' ? 'color:#5f6368;font-style:italic;background:#f5f7f8;' : '');
-      const cell = (v, last) => { const neg = !f && typeof v === 'number' && v < 0; return `<td style="padding:4px 8px;text-align:right;border-bottom:1px solid #eceff1;${base}${neg ? 'color:#b71c1c;' : ''}${last && !f ? 'font-weight:700;background:#f1f8f4;' : ''}">${this._fm(v, r.fmt)}</td>`; };
+      const cell = (v, last) => { const neg = !f && typeof v === 'number' && v < 0; return `<td style="padding:4px 8px;text-align:right;border-bottom:1px solid #eceff1;${base}${neg ? 'color:#b71c1c;' : ''}${last && !f && r.kind !== 'ratio' ? 'font-weight:700;background:#f1f8f4;' : ''}">${this._fm(v, r.fmt)}</td>`; };
       h += `<tr><td style="padding:4px 8px;border-bottom:1px solid #eceff1;${base}${r.indent ? 'padding-left:24px;' : ''}">${r.lbl}</td>${r.v.map(v => cell(v)).join('')}${cell(r.t, true)}</tr>`;
     });
-    h += `<tr><td colspan="${cols.length + 2}" style="padding:6px 8px;background:#eceff1;font-weight:700;font-size:11px;color:#37474f">Bloque global (no atribuible por cultivo)</td></tr>`;
-    L.rowsGlobal(R).forEach(r => {
-      const f = r.kind === 'aporte', st = f ? 'background:#37474f;color:#fff;font-weight:700;' : '';
-      h += `<tr><td colspan="${cols.length + 1}" style="padding:4px 8px;border-bottom:1px solid #eceff1;${st}${f ? '' : 'padding-left:24px;'}">${r.lbl}</td><td style="padding:4px 8px;text-align:right;border-bottom:1px solid #eceff1;${st}${!f && r.t < 0 ? 'color:#b71c1c;' : ''}">${u(r.t)}</td></tr>`;
-    });
     document.getElementById('g12-res-body').innerHTML = h;
+    // Bloque global: US$, US$/kg y % de venta
+    const gth = (t, al) => `<th style="padding:6px 8px;text-align:${al || 'right'};background:#1a7a4a;color:#fff;font-size:10px;white-space:nowrap">${t}</th>`;
+    document.getElementById('g12-glob-head').innerHTML = '<tr>' + gth('Concepto', 'left') + gth('US$') + gth('US$/kg exportable') + gth('% de venta') + '</tr>';
+    const GF = { venta: '#0d4a2a', aporte: '#37474f' };
+    document.getElementById('g12-glob-body').innerHTML = L.rowsGlobal(R).map(r => {
+      const f = GF[r.kind], grp = r.kind === 'grp', st = f ? `background:${f};color:#fff;font-weight:700;` : (grp ? 'background:#f1f8f4;font-weight:700;' : '');
+      const c = (v, k) => `<td style="padding:4px 8px;text-align:right;border-bottom:1px solid #eceff1;${st}${!f && typeof v === 'number' && v < 0 ? 'color:#b71c1c;' : ''}">${this._fm(v, k)}</td>`;
+      return `<tr><td style="padding:4px 8px;border-bottom:1px solid #eceff1;${st}${r.indent ? 'padding-left:28px;color:#37474f;' : ''}">${r.lbl}</td>${c(r.t, 'usd')}${c(r.kg, 'usdkg')}${c(r.pct, 'pct')}</tr>`;
+    }).join('');
     // diario
     const D = L.rowsDia(R);
     document.getElementById('g12-dia-head').innerHTML = '<tr>' + D.head.map((x, i) => `<th style="padding:6px 8px;text-align:${i ? 'right' : 'left'};background:${i === D.head.length - 1 ? '#145e38' : '#1a7a4a'};color:#fff;font-size:10px">${x}</th>`).join('') + '</tr>';
