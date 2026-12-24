@@ -14310,6 +14310,24 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
     return totMes;
   },
 
+  // Alimentación y transporte de MOD I y MOD II (USD/mes): jornales × días × costo diario por persona
+  _getMensAT(){
+    const z=()=>Array(12).fill(0);
+    const R={m1a:z(),m1t:z(),m2a:z(),m2t:z(),tot:z()};
+    const p=this._params;
+    if(!this._anio||!p||!p.tc) return R;
+    const al=(parseFloat(p.alim)||0)/p.tc, tr=(parseFloat(p.trans)||0)/p.tc;
+    const semMes=this._semMes(this._anio);
+    for(let s=0;s<52;s++){
+      const m=semMes[s], dl=(this._diasLab||[])[s]||6;
+      const j1=this._calcSem(s).reduce((a,r)=>a+(r.jornales||0),0)*dl;
+      const j2=this._calcSemMod2(s).reduce((a,r)=>a+(r.jornales||0),0);
+      R.m1a[m]+=j1*al; R.m1t[m]+=j1*tr; R.m2a[m]+=j2*al; R.m2t[m]+=j2*tr;
+    }
+    for(let m=0;m<12;m++) R.tot[m]=R.m1a[m]+R.m1t[m]+R.m2a[m]+R.m2t[m];
+    return R;
+  },
+
   _getMensMoi(){
     if(!this._anio||!this._params) return Array(12).fill(0);
     const semMes=this._semMes(this._anio);
@@ -14417,6 +14435,7 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
     const semMes       = this._semMes(this._anio);
     const mod1Mes      = this._getMensMod();
     const mod2Mes      = this._getMensMod2();
+    const atMes        = this._getMensAT();
     const moiMes       = this._getMensMoi();
     const mod1BC       = this._getMensModByCultivo();     // {cost:{c:arr12}, kg:{c:arr12}}
     const kgPorCultivo = this._getMensKgPorCultivo();     // {c: arr12 exp kg}
@@ -14501,7 +14520,7 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
         ventasPorCultivo[c] = { kg, usd: kg*tar, kg_mp: (kgMPPorCultivo[c]||[])[m]||0 };
       });
 
-      const cdTot = mod1Mes[m]+mod2Mes[m]+cdEmb[m]+cdIns[m]+cdOmat[m]+cdSeg[m]+cdEner[m]+cdAgua[m]+cdComb[m]+cdTrp[m]+cdAlq[m]+cdOser[m];
+      const cdTot = atMes.tot[m]+mod1Mes[m]+mod2Mes[m]+cdEmb[m]+cdIns[m]+cdOmat[m]+cdSeg[m]+cdEner[m]+cdAgua[m]+cdComb[m]+cdTrp[m]+cdAlq[m]+cdOser[m];
       const ciTot = moiMes[m]+ciMat[m]+ciIns[m]+ciRep[m]+ciSeg[m]+ciAud[m]+ciTrp[m]+ciAlq[m]+ciOser[m];
       const gfTot = (gfOper[m]||0)+(gfAdm[m]||0)+(gfVta[m]||0);
       const vtaTot = ventaMes[m]||0;
@@ -14515,6 +14534,7 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
         ventas: { total: vtaTot, kg_total: totKgExp, por_cultivo: ventasPorCultivo },
         cd: {
           mod1: mod1Mes[m], mod2: mod2Mes[m],
+          mod1_alim: atMes.m1a[m], mod1_trans: atMes.m1t[m], mod2_alim: atMes.m2a[m], mod2_trans: atMes.m2t[m],
           embalaje: cdEmb[m], insumos: cdIns[m], otros_mat: cdOmat[m], impl_seg: cdSeg[m],
           energia: cdEner[m], agua: cdAgua[m], combustibles: cdComb[m],
           transporte: cdTrp[m], alquiler: cdAlq[m], otros_serv: cdOser[m],
@@ -14934,6 +14954,7 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
     // Auto-calculados
     const mod1Mes =this._getMensMod();
     const mod2Mes =this._getMensMod2();
+    const atM=this._getMensAT();
     const moiMes  =this._getMensMoi();
     // Desgloses por unidad de negocio
     const mod1ByCult  =this._getMensModByCultivo();
@@ -15254,7 +15275,7 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
     const cd_trp  =this._getCDGrupoMes('transporte',kgPorCultivo); // solo general
     const cd_alq  =this._getCDGrupoMes('alquiler',kgPorCultivo);
     const cd_oser =this._getCDGrupoMes('otros_serv',kgPorCultivo);
-    const cd_tot  =Array.from({length:12},(_,m)=>mod1Mes[m]+mod2Mes[m]+cd_emb[m]+cd_ins[m]+cd_omat[m]+cd_seg[m]+cd_ener[m]+cd_agua[m]+cd_comb[m]+cd_trp[m]+cd_alq[m]+cd_oser[m]);
+    const cd_tot  =Array.from({length:12},(_,m)=>atM.tot[m]+mod1Mes[m]+mod2Mes[m]+cd_emb[m]+cd_ins[m]+cd_omat[m]+cd_seg[m]+cd_ener[m]+cd_agua[m]+cd_comb[m]+cd_trp[m]+cd_alq[m]+cd_oser[m]);
     const margen  =Array.from({length:12},(_,m)=>venta[m]-cd_tot[m]);
 
     // 2. CI — por grupo
@@ -15326,8 +15347,12 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
       <!-- 1.Costo Directo -->
       ${secHdr('(-) 1. Costo Directo',cd_tot,'#1a7a4a')}
       ${autoRow('1.1 Planilla MOD I — variable',mod1Mes)}
+      ${autoRow('1.1a Alimentación MOD I',atM.m1a)}
+      ${autoRow('1.1b Transporte MOD I',atM.m1t)}
       ${Object.entries(mod1ByCult.cost).filter(([,arr])=>arr.some(v=>v>0)).map(([cult,arr])=>udnSubRow(cult,arr,mod1ByCult.kg[cult],'#edf5ed','#2a5a2a')).join('')}
       ${autoRow('1.2 Planilla MOD II — fijo',mod2Mes)}
+      ${autoRow('1.2a Alimentación MOD II',atM.m2a)}
+      ${autoRow('1.2b Transporte MOD II',atM.m2t)}
       ${Object.entries(mod2ByArea).map(([area,arr])=>udnSubRow(area,arr,totKg,'#edf0fa','#1a3a6e')).join('')}
       ${cdGrupoRows('1.3','Materiales de embalaje','embalaje')}
       ${cdGrupoRows('1.4','Insumos','insumos')}
@@ -16204,8 +16229,9 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
       const _cdG     = k=>this._getCDGrupoMes ? this._getCDGrupoMes(k,_kgPC) : Array(12).fill(0);
       const _mod1    = this._getMensMod  ? this._getMensMod()  : Array(12).fill(0);
       const _mod2    = this._getMensMod2 ? this._getMensMod2() : Array(12).fill(0);
+      const _at = this._getMensAT();
       const cd_tot    = Array.from({length:12},(_,m)=>
-        _mod1[m]+_mod2[m]+
+        _at.tot[m]+_mod1[m]+_mod2[m]+
         ['embalaje','insumos','otros_mat','impl_seg','energia','agua','combustibles','transporte','alquiler','otros_serv']
           .reduce((a,k)=>a+_cdG(k)[m],0)
       );
@@ -16272,6 +16298,10 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
         addRow('  (-) 1. Costo Directo', cd_tot, 1),
         addRow('      1.1 Planilla MOD I — variable',    mod1,              2),
         addRow('      1.2 Planilla MOD II — fijo',       mod2,              2),
+        addRow('      1.1a Alimentación MOD I',          _at.m1a,           2),
+        addRow('      1.1b Transporte MOD I',            _at.m1t,           2),
+        addRow('      1.2a Alimentación MOD II',         _at.m2a,           2),
+        addRow('      1.2b Transporte MOD II',           _at.m2t,           2),
         addRow('      1.3 Materiales de embalaje',       cdG('embalaje'),   2),
         addRow('      1.4 Insumos',                      cdG('insumos'),    2),
         addRow('      1.5 Otros materiales',             cdG('otros_mat'),  2),
@@ -16382,8 +16412,9 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
       const cdG      = k=>this._getCDGrupoMes ? this._getCDGrupoMes(k,kgPC) : Array(12).fill(0);
       const ciG      = k=>this._getCIGrupoMes ? this._getCIGrupoMes(k)      : Array(12).fill(0);
       // cd_tot = suma real de TODOS los ítems 1.1–1.12
+      const _at = this._getMensAT();
       const cd_tot   = Array.from({length:12},(_,m)=>
-        mod1[m]+mod2[m]+
+        _at.tot[m]+mod1[m]+mod2[m]+
         ['embalaje','insumos','otros_mat','impl_seg','energia','agua','combustibles','transporte','alquiler','otros_serv']
           .reduce((a,k)=>a+cdG(k)[m],0)
       );
@@ -16506,6 +16537,10 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
       addR('(-) 1. COSTO DIRECTO', cd_tot, colores.level1, true);
       addR('    1.1  Planilla MOD I — variable',    mod1,              colores.level2);
       addR('    1.2  Planilla MOD II — fijo',       mod2,              colores.level2);
+      addR('    1.1a Alimentación MOD I',           _at.m1a,           colores.level2);
+      addR('    1.1b Transporte MOD I',             _at.m1t,           colores.level2);
+      addR('    1.2a Alimentación MOD II',          _at.m2a,           colores.level2);
+      addR('    1.2b Transporte MOD II',            _at.m2t,           colores.level2);
       addR('    1.3  Materiales de embalaje',       cdG('embalaje'),   colores.level3);
       addR('    1.4  Insumos',                      cdG('insumos'),    colores.level3);
       addR('    1.5  Otros materiales',             cdG('otros_mat'),  colores.level3);
@@ -16588,8 +16623,9 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
     const _cdG2    = k=>this._getCDGrupoMes ? this._getCDGrupoMes(k,_kgPC2) : Array(12).fill(0);
     const _mod1d   = this._getMensMod  ? this._getMensMod()  : Array(12).fill(0);
     const _mod2d   = this._getMensMod2 ? this._getMensMod2() : Array(12).fill(0);
+    const _atd = this._getMensAT();
     const cd_tot   = Array.from({length:12},(_,m)=>
-      _mod1d[m]+_mod2d[m]+
+      _atd.tot[m]+_mod1d[m]+_mod2d[m]+
       ['embalaje','insumos','otros_mat','impl_seg','energia','agua','combustibles','transporte','alquiler','otros_serv']
         .reduce((a,k)=>a+_cdG2(k)[m],0)
     );
