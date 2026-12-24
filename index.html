@@ -14313,7 +14313,7 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
   // Alimentación y transporte de MOD I y MOD II (USD/mes): jornales × días × costo diario por persona
   _getMensAT(){
     const z=()=>Array(12).fill(0);
-    const R={m1a:z(),m1t:z(),m2a:z(),m2t:z(),tot:z()};
+    const R={m1a:z(),m1t:z(),m2a:z(),m2t:z(),tot:z(),mia:z(),mit:z(),ci:z()};
     const p=this._params;
     if(!this._anio||!p||!p.tc) return R;
     const al=(parseFloat(p.alim)||0)/p.tc, tr=(parseFloat(p.trans)||0)/p.tc;
@@ -14322,9 +14322,10 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
       const m=semMes[s], dl=(this._diasLab||[])[s]||6;
       const j1=this._calcSem(s).reduce((a,r)=>a+(r.jornales||0),0)*dl;
       const j2=this._calcSemMod2(s).reduce((a,r)=>a+(r.jornales||0),0);
-      R.m1a[m]+=j1*al; R.m1t[m]+=j1*tr; R.m2a[m]+=j2*al; R.m2t[m]+=j2*tr;
+      const j3=this._calcSemMoi(s).reduce((a,r)=>a+(r.jornales||0),0);
+      R.m1a[m]+=j1*al; R.m1t[m]+=j1*tr; R.m2a[m]+=j2*al; R.m2t[m]+=j2*tr; R.mia[m]+=j3*al; R.mit[m]+=j3*tr;
     }
-    for(let m=0;m<12;m++) R.tot[m]=R.m1a[m]+R.m1t[m]+R.m2a[m]+R.m2t[m];
+    for(let m=0;m<12;m++){ R.tot[m]=R.m1a[m]+R.m1t[m]+R.m2a[m]+R.m2t[m]; R.ci[m]=R.mia[m]+R.mit[m]; }
     return R;
   },
 
@@ -14521,7 +14522,7 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
       });
 
       const cdTot = atMes.tot[m]+mod1Mes[m]+mod2Mes[m]+cdEmb[m]+cdIns[m]+cdOmat[m]+cdSeg[m]+cdEner[m]+cdAgua[m]+cdComb[m]+cdTrp[m]+cdAlq[m]+cdOser[m];
-      const ciTot = moiMes[m]+ciMat[m]+ciIns[m]+ciRep[m]+ciSeg[m]+ciAud[m]+ciTrp[m]+ciAlq[m]+ciOser[m];
+      const ciTot = atMes.ci[m]+moiMes[m]+ciMat[m]+ciIns[m]+ciRep[m]+ciSeg[m]+ciAud[m]+ciTrp[m]+ciAlq[m]+ciOser[m];
       const gfTot = (gfOper[m]||0)+(gfAdm[m]||0)+(gfVta[m]||0);
       const vtaTot = ventaMes[m]||0;
 
@@ -14541,7 +14542,7 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
           total: cdTot
         },
         ci: {
-          moiv: moiMes[m],
+          moiv: moiMes[m], moiv_alim: atMes.mia[m], moiv_trans: atMes.mit[m],
           materiales: ciMat[m], insumos: ciIns[m], repuestos: ciRep[m], impl_seg: ciSeg[m],
           audit: ciAud[m], transporte: ciTrp[m], alquileres: ciAlq[m], otros_serv: ciOser[m],
           total: ciTot
@@ -15287,7 +15288,7 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
     const ci_trp  =this._getCIGrupoMes('transporte');
     const ci_alq  =this._getCIGrupoMes('alquileres');
     const ci_oser =this._getCIGrupoMes('otros_serv');
-    const ci_tot  =Array.from({length:12},(_,m)=>moiMes[m]+ci_mat[m]+ci_ins[m]+ci_rep[m]+ci_seg[m]+ci_aud[m]+ci_trp[m]+ci_alq[m]+ci_oser[m]);
+    const ci_tot  =Array.from({length:12},(_,m)=>atM.ci[m]+moiMes[m]+ci_mat[m]+ci_ins[m]+ci_rep[m]+ci_seg[m]+ci_aud[m]+ci_trp[m]+ci_alq[m]+ci_oser[m]);
     const utBruta =Array.from({length:12},(_,m)=>margen[m]-ci_tot[m]);
 
     // 3. Gastos
@@ -15387,6 +15388,8 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
       <!-- 2.Costo Indirecto -->
       ${secHdr('(-) 2. Costo Indirecto',ci_tot,'#2e7d32')}
       ${autoRow('2.1 Planilla MOI',moiMes)}
+      ${autoRow('2.1a Alimentación MOI',atM.mia)}
+      ${autoRow('2.1b Transporte MOI',atM.mit)}
       ${Object.entries(moiByArea).map(([area,arr])=>udnSubRow(area,arr,totKg,'#f0edf9','#4a2a7e')).join('')}
       ${ciGrupoRows('2.2','Materiales','materiales')}
       ${ciGrupoRows('2.3','Insumos','insumos','#e8f5e9')}
@@ -16236,7 +16239,7 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
           .reduce((a,k)=>a+_cdG(k)[m],0)
       );
       const moiMes    = this._getMensMoi();
-      const ci_tot    = Array.from({length:12},(_,m)=>moiMes[m]+['materiales','insumos','repuestos','impl_seg','audit','transporte','alquileres','otros_serv'].reduce((a,k)=>a+this._getCIGrupoMes(k)[m],0));
+      const ci_tot    = Array.from({length:12},(_,m)=>_at.ci[m]+moiMes[m]+['materiales','insumos','repuestos','impl_seg','audit','transporte','alquileres','otros_serv'].reduce((a,k)=>a+this._getCIGrupoMes(k)[m],0));
       const utBruta   = Array.from({length:12},(_,m)=>venta[m]-cd_tot[m]-ci_tot[m]);
       const gastOper  = this._getGastosMes('oper');
       const gastAdm   = this._getGastosMes('adm');
@@ -16317,6 +16320,8 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
         // CI nivel 2
         addRow('  (-) 2. Costo Indirecto', ci_tot, 1),
         addRow('      2.1 Planilla MOI',                 moiMes,            2),
+        addRow('      2.1a Alimentación MOI',            _at.mia,           2),
+        addRow('      2.1b Transporte MOI',              _at.mit,           2),
         addRow('      2.2 Materiales',                   ciG('materiales'), 2),
         addRow('      2.3 Insumos',                      ciG('insumos'),    2),
         addRow('      2.4 Repuestos y otros',            ciG('repuestos'),  2),
@@ -16418,7 +16423,7 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
         ['embalaje','insumos','otros_mat','impl_seg','energia','agua','combustibles','transporte','alquiler','otros_serv']
           .reduce((a,k)=>a+cdG(k)[m],0)
       );
-      const ci_tot   = Array.from({length:12},(_,m)=>moiMes[m]+['materiales','insumos','repuestos','impl_seg','audit','transporte','alquileres','otros_serv'].reduce((a,k)=>a+ciG(k)[m],0));
+      const ci_tot   = Array.from({length:12},(_,m)=>_at.ci[m]+moiMes[m]+['materiales','insumos','repuestos','impl_seg','audit','transporte','alquileres','otros_serv'].reduce((a,k)=>a+ciG(k)[m],0));
       const margen   = Array.from({length:12},(_,m)=>venta[m]-cd_tot[m]);
       const utBruta  = Array.from({length:12},(_,m)=>margen[m]-ci_tot[m]);
       const gastOper = this._getGastosMes('oper');
@@ -16558,6 +16563,8 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
       // ── SECCIÓN 2: Costo Indirecto ──
       addR('(-) 2. COSTO INDIRECTO', ci_tot, colores.level1, true);
       addR('    2.1  Planilla MOI',                 moiMes,            colores.level2);
+      addR('    2.1a Alimentación MOI',             _at.mia,           colores.level2);
+      addR('    2.1b Transporte MOI',               _at.mit,           colores.level2);
       addR('    2.2  Materiales',                   ciG('materiales'), colores.level3);
       addR('    2.3  Insumos',                      ciG('insumos'),    colores.level3);
       addR('    2.4  Repuestos y otros',            ciG('repuestos'),  colores.level3);
@@ -16630,7 +16637,7 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
         .reduce((a,k)=>a+_cdG2(k)[m],0)
     );
     const moiMes   = this._getMensMoi();
-    const ci_tot   = Array.from({length:12},(_,m)=>moiMes[m]+['materiales','insumos','repuestos','impl_seg','audit','transporte','alquileres','otros_serv'].reduce((a,k)=>a+this._getCIGrupoMes(k)[m],0));
+    const ci_tot   = Array.from({length:12},(_,m)=>_atd.ci[m]+moiMes[m]+['materiales','insumos','repuestos','impl_seg','audit','transporte','alquileres','otros_serv'].reduce((a,k)=>a+this._getCIGrupoMes(k)[m],0));
     const margen   = Array.from({length:12},(_,m)=>venta[m]-cd_tot[m]);
     const utBruta  = Array.from({length:12},(_,m)=>margen[m]-ci_tot[m]);
     const gastOper = this._getGastosMes('oper');
