@@ -16257,6 +16257,88 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
   },
 
   // ── Exportar PPTO Mensual a PDF ──────────────────────────────────
+  // ── PDF del Dashboard: una sola hoja A4 horizontal ──
+  _exportDashPDF(){
+    const D=this._dashData;
+    if(!D){ Toast.show('Abre primero el Dashboard','warning'); return; }
+    try{
+      const { jsPDF }=window.jspdf;
+      const doc=new jsPDF({ orientation:'landscape', unit:'mm', format:'a4' });
+      const W=297, T=x=>String(x).replace(/−/g,'-');
+      const usd=v=>(v<0?'-':'')+'$'+Math.abs(Math.round(v)).toLocaleString('en-US');
+      const hex=h=>[parseInt(h.substr(1,2),16),parseInt(h.substr(3,2),16),parseInt(h.substr(5,2),16)];
+      // Banda
+      doc.setFillColor(26,58,26); doc.rect(0,0,W,15,'F');
+      doc.setTextColor(255); doc.setFont('helvetica','bold'); doc.setFontSize(13); doc.text(T(D.titulo),10,9.5);
+      doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(200,230,200); doc.text(T(D.sub+' · Generado '+new Date().toLocaleDateString('es-PE')),10,13.2);
+      doc.setTextColor(255); doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.text('Packing del Carmen SAC',W-10,9.5,{align:'right'});
+      // KPIs
+      const kw=(W-20-5*3)/6;
+      D.kpis.forEach((k,i)=>{
+        const x=10+i*(kw+3);
+        doc.setFillColor(255); doc.setDrawColor(224,224,224); doc.roundedRect(x,18,kw,14,1.5,1.5,'FD');
+        doc.setFillColor(...hex(k[3])); doc.rect(x,18,1.4,14,'F');
+        doc.setTextColor(95,99,104); doc.setFont('helvetica','bold'); doc.setFontSize(6.5); doc.text(T(k[0].toUpperCase()),x+3.5,22.2);
+        doc.setTextColor(...hex(k[3])); doc.setFontSize(11.5); doc.text(T(k[1]),x+3.5,28);
+        doc.setTextColor(150); doc.setFont('helvetica','normal'); doc.setFontSize(6); doc.text(T(k[2]),x+3.5,31);
+      });
+      // Fila 2: Estado de resultados | Evolución | Márgenes
+      const y2=35;
+      doc.autoTable({
+        startY:y2, margin:{left:10}, tableWidth:88, theme:'plain',
+        head:[['Estado de Resultados Anual','US$','% venta']],
+        body:D.estRows.map(r=>[(r[3]?'    ':'')+T(r[0]), usd(r[1]), D.TV>0?(r[1]/D.TV*100).toFixed(1)+'%':'—']),
+        styles:{fontSize:7,cellPadding:0.9,lineColor:[235,235,235],lineWidth:{bottom:0.1}},
+        headStyles:{fillColor:[26,58,26],textColor:255,fontStyle:'bold'},
+        columnStyles:{0:{cellWidth:44},1:{halign:'right',cellWidth:25},2:{halign:'right',cellWidth:19}},
+        didParseCell:d=>{ if(d.section==='head'&&d.column.index>0) d.cell.styles.halign='right';
+          if(d.section==='body'){ const r=D.estRows[d.row.index]; if(!r[3]) d.cell.styles.fontStyle='bold'; if(d.column.index===1) d.cell.styles.textColor=hex(r[2]); } }
+      });
+      const fit=(id,x,y,w,h,title)=>{
+        doc.setFillColor(255); doc.setDrawColor(224,224,224); doc.roundedRect(x,y,w,h,1.5,1.5,'FD');
+        doc.setTextColor(26,58,26); doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.text(T(title),x+3,y+4.5);
+        const cv=document.getElementById(id); if(!cv||!cv.width) return;
+        const ar=cv.width/cv.height, bw=w-4, bh=h-8;
+        let iw=bw, ih=iw/ar; if(ih>bh){ ih=bh; iw=ih*ar; }
+        doc.addImage(cv.toDataURL('image/png'),'PNG',x+2+(bw-iw)/2,y+7,iw,ih);
+      };
+      const hRow=62;
+      fit('dash-chart-lineas',101,y2,92,hRow,'Evolución Mensual — Resultados');
+      fit('dash-chart-margs',196,y2,91,hRow,'Márgenes Mensuales ($)');
+      // Fila 3: tabla P&L mensual
+      const y3=y2+hRow+3;
+      const n=D.ML_active.length;
+      doc.autoTable({
+        startY:y3, margin:{left:10,right:10}, theme:'grid',
+        head:[['Concepto',...D.ML_active,'Total']],
+        body:D.plVals.map(r=>[T(r.lbl),...r.vals.map(v=>r.isP?v+'%':usd(v)),r.isP?r.tot+'%':usd(r.tot)]),
+        styles:{fontSize:6.8,cellPadding:0.8,lineColor:[217,222,227],lineWidth:0.1,halign:'right'},
+        headStyles:{fillColor:[26,58,26],textColor:255,fontStyle:'bold'},
+        columnStyles:{0:{halign:'left',cellWidth:32}},
+        didParseCell:d=>{ if(d.section==='head'&&d.column.index===0) d.cell.styles.halign='left';
+          if(d.section==='body'){ const r=D.plRows[d.row.index]; d.cell.styles.fillColor=hex('#'+(r[2].replace('#','')).padEnd(6,'0')); d.cell.styles.textColor=hex(r[3]); if(r[4]) d.cell.styles.fontStyle='bold';
+            if(d.column.index>0&&String(d.cell.raw).charAt(0)==='-') d.cell.styles.textColor=[198,40,40]; } }
+      });
+      // Fila 4: composición del costo
+      const y4=doc.lastAutoTable.finalY+3, h4=Math.max(20,200-y4);
+      doc.setFillColor(255); doc.setDrawColor(224,224,224); doc.roundedRect(10,y4,277,h4,1.5,1.5,'FD');
+      doc.setTextColor(26,58,26); doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.text('Composición del Costo Total',13,y4+4.5);
+      const cv=document.getElementById('dash-chart-donut'); const ds=Math.min(h4-8,40);
+      if(cv&&cv.width) doc.addImage(cv.toDataURL('image/png'),'PNG',14,y4+6.5,ds,ds);
+      D.donutRows.forEach((r,i)=>{
+        const yy=y4+10+i*Math.min(6.5,(h4-12)/5), xx=14+ds+8;
+        doc.setFillColor(...hex(r[2])); doc.rect(xx,yy-2.4,3,3,'F');
+        doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(60);
+        doc.text(T(r[0]),xx+5,yy);
+        doc.setFont('helvetica','bold'); doc.text(usd(r[1]),xx+75,yy,{align:'right'});
+        doc.setTextColor(130); doc.text((D.TV>0?(r[1]/D.TV*100).toFixed(1):'—')+'%',xx+90,yy,{align:'right'});
+      });
+      doc.setFont('helvetica','normal'); doc.setFontSize(7); doc.setTextColor(130);
+      doc.text('Sistema de Trazabilidad PDC',W/2,205,{align:'center'});
+      doc.save('Dashboard_Financiero_'+this._anio+'.pdf');
+    }catch(e){ console.error(e); Toast.show('Error al generar el PDF: '+e.message,'error'); }
+  },
+
   _exportPptoPDF(){
     if(!this._anio){ Toast.show('No hay presupuesto activo','warning'); return; }
     try{
@@ -16715,125 +16797,135 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
         <div style="font-size:10px;color:#9aa0a6;margin-top:3px">${sub}</div>
       </div>`;
 
+    // Datos del dashboard (también los usa el PDF de una hoja)
+    const estRows=[
+      ['Venta Neta', TV, '#1a73e8', false],
+      ['(-) Costo Directo (MOD)', TCD, '#e65100', true],
+      ['(-) Costos Indirectos', TCI, '#f57c00', true],
+      ['= Utilidad Bruta', TUB, TUB>=0?'#2e7d32':'#c62828', false],
+      ['(-) Gastos Operaciones', tot(gastOper), '#795548', true],
+      ['(-) Gastos Administración', tot(gastAdm), '#795548', true],
+      ['(-) Gastos Ventas', tot(gastVen), '#795548', true],
+      ['= Utilidad Operativa', TUO, TUO>=0?'#1565c0':'#c62828', false],
+      ['(+) Otros Ingresos', tot(oi_tot), '#388e3c', true],
+      ['(-) Otros Gastos', tot(og_tot), '#d32f2f', true],
+      ['= Utilidad Neta', TUN, TUN>=0?'#4a148c':'#b71c1c', false],
+    ];
+    const donutRows=[
+      ['MOD (Costo Directo)', TCD, '#1a73e8'],
+      ['Costos Indirectos', TCI, '#f57c00'],
+      ['Gastos Operaciones', tot(gastOper), '#795548'],
+      ['Gastos Administración', tot(gastAdm), '#9e9e9e'],
+      ['Gastos Ventas', tot(gastVen), '#00897b'],
+    ];
+    const plRows=[
+      ['Venta', venta, '#e8f5e9', '#1a3a1a', true],
+      ['Costo Directo', cd_tot, '#fff8e1', '#e65100', false],
+      ['Costos Indirectos', ci_tot, '#fff8e1', '#f57c00', false],
+      ['Utilidad Bruta', utBruta, '#e3f2fd', '#1565c0', true],
+      ['% UB', utBruta.map((v,i)=>pctN(v,venta[i])), '#f9f9f9', '#5f6368', false, true],
+      ['Gastos MOF', g_tot, '#fff3e0', '#e65100', false],
+      ['Utilidad Operativa', utOper, '#ede7f6', '#4527a0', true],
+      ['% UO', utOper.map((v,i)=>pctN(v,venta[i])), '#f9f9f9', '#5f6368', false, true],
+      ['Utilidad Neta', utOperN, '#fce4ec', '#880e4f', true],
+      ['% UN', utOperN.map((v,i)=>pctN(v,venta[i])), '#f9f9f9', '#5f6368', false, true],
+    ];
+    const kpis=[
+      ['Venta Neta','$'+f(TV),'Ingreso total del año','#1a73e8'],
+      ['Margen Bruto','$'+f(TUB),pct(TUB,TV)+' sobre venta',TUB>=0?'#2e7d32':'#c62828'],
+      ['Utilidad Operativa','$'+f(TUO),pct(TUO,TV)+' sobre venta',TUO>=0?'#1565c0':'#c62828'],
+      ['Utilidad Neta','$'+f(TUN),pct(TUN,TV)+' sobre venta',TUN>=0?'#4a148c':'#b71c1c'],
+      ['Total Gastos MOF','$'+f(TG),pct(TG,TV)+' de la venta','#e65100'],
+      ['Costo Directo','$'+f(TCD+TCI),'MOD + CI · '+pct(TCD+TCI,TV)+' de venta','#6a1b9a'],
+    ];
+    this._dashData={ kpis, estRows, donutRows, plRows, ML_active, startM, TV, venta, slice:null,
+      plVals: plRows.map(r=>({lbl:r[0],isP:!!r[5],vals:slice(r[1]),tot: r[5]?pctN(totA(slice(r[1]).map((v,i)=>venta[startM+i]>0?v:0)),ML_active.length):totA(r[1])})) ,
+      titulo:'Dashboard Financiero — Presupuesto Anual '+this._anio, sub:(this._budget_desc||'Sin escenario') };
+
+    const card='background:#fff;border-radius:8px;padding:8px 12px;box-shadow:0 1px 5px rgba(0,0,0,.08);display:flex;flex-direction:column;min-height:0;min-width:0';
+    const ttl='font-size:11px;font-weight:700;color:#1a3a1a;margin-bottom:4px;flex-shrink:0';
     panel.innerHTML=`
-<div style="padding:20px;background:#f8f9fa;min-height:100%">
+<div style="padding:8px 12px;background:#f8f9fa;display:flex;flex-direction:column;gap:8px;height:calc(100vh - 135px);min-height:600px;box-sizing:border-box;overflow:auto">
 
   <!-- Header -->
-  <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;flex-wrap:wrap">
-    <div>
-      <div style="font-size:18px;font-weight:800;color:#1a3a1a">📊 Dashboard Financiero</div>
-      <div style="font-size:11px;color:#5f6368;margin-top:2px">Presupuesto Anual ${this._anio} &nbsp;·&nbsp; ${this._budget_desc||'Sin escenario'} &nbsp;·&nbsp; Generado ${new Date().toLocaleDateString('es-PE')}</div>
+  <div style="display:flex;align-items:center;gap:12px;flex-shrink:0">
+    <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">
+      <div style="font-size:15px;font-weight:800;color:#1a3a1a">📊 Dashboard Financiero</div>
+      <div style="font-size:10px;color:#5f6368">Presupuesto Anual ${this._anio} &nbsp;·&nbsp; ${this._budget_desc||'Sin escenario'} &nbsp;·&nbsp; Generado ${new Date().toLocaleDateString('es-PE')}</div>
     </div>
-    <div style="margin-left:auto">
-      <button onclick="PptoAnual._exportPptoPDF()" style="padding:7px 14px;background:#c62828;color:#fff;border:none;border-radius:6px;font-size:11px;font-weight:600;cursor:pointer;margin-right:6px"><i class="fa-solid fa-file-pdf"></i> PDF</button>
-      <button onclick="PptoAnual._exportPptoExcel()" style="padding:7px 14px;background:#1b5e20;color:#fff;border:none;border-radius:6px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa-solid fa-file-excel"></i> Excel</button>
+    <div style="margin-left:auto;display:flex;gap:6px">
+      <button onclick="PptoAnual._exportDashPDF()" style="padding:5px 12px;background:#c62828;color:#fff;border:none;border-radius:6px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa-solid fa-file-pdf"></i> PDF</button>
+      <button onclick="PptoAnual._exportPptoExcel()" style="padding:5px 12px;background:#1b5e20;color:#fff;border:none;border-radius:6px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa-solid fa-file-excel"></i> Excel</button>
     </div>
   </div>
 
-  <!-- KPI Cards -->
-  <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:20px">
-    ${kpiCard('Venta Neta','$'+f(TV),'Ingreso total del año','#1a73e8','💰')}
-    ${kpiCard('Margen Bruto','$'+f(TUB),pct(TUB,TV)+' sobre venta',TUB>=0?'#2e7d32':'#c62828','📦')}
-    ${kpiCard('Utilidad Operativa','$'+f(TUO),pct(TUO,TV)+' sobre venta',TUO>=0?'#1565c0':'#c62828','⚙️')}
-    ${kpiCard('Utilidad Neta','$'+f(TUN),pct(TUN,TV)+' sobre venta',TUN>=0?'#4a148c':'#b71c1c','✅')}
-    ${kpiCard('Total Gastos MOF','$'+f(TG),pct(TG,TV)+' de la venta','#e65100','📋')}
-    ${kpiCard('Costo Directo','$'+f(TCD+TCI),'MOD + CI · '+pct(TCD+TCI,TV)+' de venta','#6a1b9a','🏭')}
+  <!-- KPIs -->
+  <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;flex-shrink:0">
+    ${kpis.map(k=>`<div style="background:#fff;border-radius:8px;padding:7px 12px;border-left:4px solid ${k[3]};box-shadow:0 1px 5px rgba(0,0,0,.08)">
+      <div style="font-size:9px;font-weight:600;color:#5f6368;text-transform:uppercase;letter-spacing:.4px">${k[0]}</div>
+      <div style="font-size:18px;font-weight:800;color:${k[3]};line-height:1.2">${k[1]}</div>
+      <div style="font-size:9px;color:#9aa0a6">${k[2]}</div></div>`).join('')}
   </div>
 
-  <!-- Fila 1: Cascada P&L + Margen mensual -->
-  <div style="display:grid;grid-template-columns:1fr 1.6fr;gap:16px;margin-bottom:16px">
-    <!-- Waterfall P&L -->
-    <div style="background:#fff;border-radius:10px;padding:16px;box-shadow:0 1px 6px rgba(0,0,0,.08)">
-      <div style="font-size:12px;font-weight:700;color:#1a3a1a;margin-bottom:12px">Estado de Resultados Anual</div>
-      <div style="font-size:11px">
-        ${[
-          ['Venta Neta', TV, '#1a73e8', false],
-          ['(-) Costo Directo (MOD)', TCD, '#e65100', true],
-          ['(-) Costos Indirectos', TCI, '#f57c00', true],
-          ['= Utilidad Bruta', TUB, TUB>=0?'#2e7d32':'#c62828', false],
-          ['(-) Gastos Operaciones', tot(gastOper), '#795548', true],
-          ['(-) Gastos Administración', tot(gastAdm), '#795548', true],
-          ['(-) Gastos Ventas', tot(gastVen), '#795548', true],
-          ['= Utilidad Operativa', TUO, TUO>=0?'#1565c0':'#c62828', false],
-          ['(+) Otros Ingresos', tot(oi_tot), '#388e3c', true],
-          ['(-) Otros Gastos', tot(og_tot), '#d32f2f', true],
-          ['= Utilidad Neta', TUN, TUN>=0?'#4a148c':'#b71c1c', false],
-        ].map(([lbl,val,clr,indent])=>`
-          <div style="display:flex;align-items:center;border-bottom:1px solid #f0f0f0;padding:5px ${indent?'0 5px 24px':'0 5px 4px'}">
+  <!-- Centro: 2 columnas, 2 tarjetas por columna -->
+  <div style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr);gap:8px">
+    <div style="display:flex;flex-direction:column;gap:8px;min-height:0">
+      <div style="${card};flex:0 0 auto">
+        <div style="${ttl}">Estado de Resultados Anual</div>
+        <div style="font-size:10px">
+          ${estRows.map(([lbl,val,clr,indent])=>`
+          <div style="display:flex;align-items:center;border-bottom:1px solid #f0f0f0;padding:2px ${indent?'0 2px 18px':'0 2px 4px'}">
             <span style="flex:1;color:${indent?'#5f6368':'#1a3a1a'};font-weight:${indent?400:700}">${lbl}</span>
             <span style="font-weight:${indent?500:800};color:${clr}">$${f(val)}</span>
-            ${!indent?`<span style="font-size:9px;color:#9aa0a6;margin-left:8px;min-width:36px;text-align:right">${pct(val,TV)}</span>`:''}
+            <span style="font-size:9px;color:#9aa0a6;margin-left:8px;min-width:36px;text-align:right">${pct(val,TV)}</span>
           </div>`).join('')}
+        </div>
       </div>
-    </div>
-
-    <!-- Línea: Venta, UB, UO por mes -->
-    <div style="background:#fff;border-radius:10px;padding:16px;box-shadow:0 1px 6px rgba(0,0,0,.08)">
-      <div style="font-size:12px;font-weight:700;color:#1a3a1a;margin-bottom:12px">Evolución Mensual — Resultados</div>
-      <div style="position:relative;height:200px"><canvas id="dash-chart-lineas"></canvas></div>
-    </div>
-  </div>
-
-  <!-- Fila 2: Desglose gastos + Márgenes % -->
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
-    <!-- Donut gastos -->
-    <div style="background:#fff;border-radius:10px;padding:16px;box-shadow:0 1px 6px rgba(0,0,0,.08)">
-      <div style="font-size:12px;font-weight:700;color:#1a3a1a;margin-bottom:12px">Composición del Costo Total</div>
-      <div style="display:flex;align-items:center;gap:16px">
-        <div style="position:relative;height:160px;width:160px;flex-shrink:0"><canvas id="dash-chart-donut"></canvas></div>
-        <div style="font-size:10px;flex:1">
-          ${[
-            ['MOD (Costo Directo)', TCD, '#1a73e8'],
-            ['Costos Indirectos', TCI, '#f57c00'],
-            ['Gastos Operaciones', tot(gastOper), '#795548'],
-            ['Gastos Administración', tot(gastAdm), '#9e9e9e'],
-            ['Gastos Ventas', tot(gastVen), '#00897b'],
-          ].map(([lbl,val,clr])=>`
-            <div style="display:flex;align-items:center;gap:6px;margin-bottom:5px">
-              <div style="width:10px;height:10px;border-radius:2px;background:${clr};flex-shrink:0"></div>
+      <div style="${card};flex:1">
+        <div style="${ttl}">Composición del Costo Total</div>
+        <div style="display:flex;align-items:center;gap:12px;flex:1;min-height:0">
+          <div style="position:relative;height:100%;aspect-ratio:1;max-height:150px;flex-shrink:0"><canvas id="dash-chart-donut"></canvas></div>
+          <div style="font-size:9px;flex:1">
+            ${donutRows.map(([lbl,val,clr])=>`
+            <div style="display:flex;align-items:center;gap:5px;margin-bottom:3px">
+              <div style="width:9px;height:9px;border-radius:2px;background:${clr};flex-shrink:0"></div>
               <span style="flex:1;color:#5f6368">${lbl}</span>
               <span style="font-weight:600;color:#333">$${f(val)}</span>
-              <span style="color:#9aa0a6;min-width:36px;text-align:right">${pct(val,TV)}</span>
+              <span style="color:#9aa0a6;min-width:34px;text-align:right">${pct(val,TV)}</span>
             </div>`).join('')}
+          </div>
         </div>
       </div>
     </div>
-
-    <!-- Barras márgenes % mensuales -->
-    <div style="background:#fff;border-radius:10px;padding:16px;box-shadow:0 1px 6px rgba(0,0,0,.08)">
-      <div style="font-size:12px;font-weight:700;color:#1a3a1a;margin-bottom:12px">Márgenes Mensuales (%)</div>
-      <div style="position:relative;height:200px"><canvas id="dash-chart-margs"></canvas></div>
+    <div style="display:flex;flex-direction:column;gap:8px;min-height:0">
+      <div style="${card};flex:1">
+        <div style="${ttl}">Evolución Mensual — Resultados</div>
+        <div style="position:relative;flex:1;min-height:0"><canvas id="dash-chart-lineas"></canvas></div>
+      </div>
+      <div style="${card};flex:1">
+        <div style="${ttl}">Márgenes Mensuales ($)</div>
+        <div style="position:relative;flex:1;min-height:0"><canvas id="dash-chart-margs"></canvas></div>
+      </div>
     </div>
   </div>
 
-  <!-- Fila 3: Tabla resumen 12 meses -->
-  <div style="background:#fff;border-radius:10px;padding:16px;box-shadow:0 1px 6px rgba(0,0,0,.08)">
-    <div style="font-size:12px;font-weight:700;color:#1a3a1a;margin-bottom:12px">Resumen P&L Mensual</div>
+  <!-- Tabla resumen 12 meses -->
+  <div style="${card};flex-shrink:0">
+    <div style="${ttl}">Resumen P&L Mensual</div>
     <div style="overflow-x:auto">
-    <table style="border-collapse:collapse;font-size:10px;width:100%;table-layout:fixed">
-      <colgroup><col style="width:160px">${Array(ML_active.length).fill('<col>').join('')}<col style="width:72px"></colgroup>
+    <table style="border-collapse:collapse;font-size:9px;width:100%;table-layout:fixed">
+      <colgroup><col style="width:130px">${Array(ML_active.length).fill('<col>').join('')}<col style="width:72px"></colgroup>
       <thead><tr style="background:#1a3a1a;color:#fff">
-        <th style="padding:5px 10px;text-align:left">Concepto</th>
-        ${ML_active.map(m=>`<th style="padding:5px 3px;text-align:right;font-size:9px">${m}</th>`).join('')}
-        <th style="padding:5px 5px;text-align:right;border-left:2px solid #81c784">Total</th>
+        <th style="padding:3px 8px;text-align:left">Concepto</th>
+        ${ML_active.map(m=>`<th style="padding:3px 3px;text-align:right;font-size:9px">${m}</th>`).join('')}
+        <th style="padding:3px 5px;text-align:right;border-left:2px solid #81c784">Total</th>
       </tr></thead>
       <tbody>
-        ${[
-          ['Venta', venta, '#e8f5e9', '#1a3a1a', true],
-          ['Costo Directo', cd_tot, '#fff8e1', '#e65100', false],
-          ['Costos Indirectos', ci_tot, '#fff8e1', '#f57c00', false],
-          ['Utilidad Bruta', utBruta, '#e3f2fd', '#1565c0', true],
-          ['% UB', utBruta.map((v,i)=>pctN(v,venta[i])), '#f9f9f9', '#5f6368', false, true],
-          ['Gastos MOF', g_tot, '#fff3e0', '#e65100', false],
-          ['Utilidad Operativa', utOper, '#ede7f6', '#4527a0', true],
-          ['% UO', utOper.map((v,i)=>pctN(v,venta[i])), '#f9f9f9', '#5f6368', false, true],
-          ['Utilidad Neta', utOperN, '#fce4ec', '#880e4f', true],
-          ['% UN', utOperN.map((v,i)=>pctN(v,venta[i])), '#f9f9f9', '#5f6368', false, true],
-        ].map(([lbl,arr,bg,clr,bold,isP])=>`
+        ${plRows.map(([lbl,arr,bg,clr,bold,isP])=>`
           <tr style="background:${bg}">
-            <td style="padding:4px 10px;font-weight:${bold?700:400};color:${clr}">${lbl}</td>
-            ${slice(arr).map(v=>`<td style="padding:3px 3px;text-align:right;font-size:9px;color:${v<0?'#c62828':clr}">${isP?v+'%':'$'+f(v)}</td>`).join('')}
-            <td style="padding:3px 5px;text-align:right;font-weight:700;border-left:2px solid #ccc;color:${clr}">${isP?pctN(totA(slice(arr).map((v,i)=>venta[startM+i]>0?v:0)),ML_active.length)+'%':'$'+f(totA(arr))}</td>
+            <td style="padding:2px 8px;font-weight:${bold?700:400};color:${clr}">${lbl}</td>
+            ${slice(arr).map(v=>`<td style="padding:2px 3px;text-align:right;font-size:9px;color:${v<0?'#c62828':clr}">${isP?v+'%':'$'+f(v)}</td>`).join('')}
+            <td style="padding:2px 5px;text-align:right;font-weight:700;border-left:2px solid #ccc;color:${clr}">${isP?pctN(totA(slice(arr).map((v,i)=>venta[startM+i]>0?v:0)),ML_active.length)+'%':'$'+f(totA(arr))}</td>
           </tr>`).join('')}
       </tbody>
     </table>
@@ -16891,15 +16983,15 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
           type:'bar',
           data:{ labels:ML_active,
             datasets:[
-              {label:'% Mg. Bruto',data:slice(venta).map((v,i)=>pctN(slice(utBruta)[i],v)),backgroundColor:'rgba(46,125,50,.7)',borderRadius:3},
-              {label:'% Mg. Operativo',data:slice(venta).map((v,i)=>pctN(slice(utOper)[i],v)),backgroundColor:'rgba(26,115,232,.7)',borderRadius:3},
-              {label:'% Mg. Neto',data:slice(venta).map((v,i)=>pctN(slice(utOperN)[i],v)),backgroundColor:'rgba(123,31,162,.7)',borderRadius:3},
+              {label:'Mg. Bruto',data:slice(utBruta).map(v=>Math.round(v||0)),backgroundColor:'rgba(46,125,50,.7)',borderRadius:3},
+              {label:'Mg. Operativo',data:slice(utOper).map(v=>Math.round(v||0)),backgroundColor:'rgba(26,115,232,.7)',borderRadius:3},
+              {label:'Mg. Neto',data:slice(utOperN).map(v=>Math.round(v||0)),backgroundColor:'rgba(123,31,162,.7)',borderRadius:3},
             ]
           },
           options:{
             responsive:true, maintainAspectRatio:false,
-            plugins:{ legend:{position:'top',labels:{font:{size:10},boxWidth:12}}, tooltip:{callbacks:{label:c=>c.dataset.label+': '+c.parsed.y.toFixed(1)+'%'}} },
-            scales:{ y:{ticks:{font:{size:9},callback:v=>v+'%'},grid:{color:'#f0f0f0'}}, x:{ticks:{font:{size:9}}} }
+            plugins:{ legend:{position:'top',labels:{font:{size:10},boxWidth:12}}, tooltip:{callbacks:{label:c=>c.dataset.label+': $'+Math.round(c.parsed.y).toLocaleString('en-US')}} },
+            scales:{ y:{ticks:{font:{size:9},callback:v=>'$'+Math.round(v).toLocaleString('en-US')},grid:{color:'#f0f0f0'}}, x:{ticks:{font:{size:9}}} }
           }
         });
         this._dashCharts.push(c3);
