@@ -12247,6 +12247,10 @@ const PptoAnual = {
     const parse=(k,fb)=>{ const raw=byKey[k]; if(!raw) return fb; try{ return JSON.parse(raw); }catch(_){ return fb; } };
     this._params       = parse('params',   null)||JSON.parse(JSON.stringify(this._DEFAULTS));
     this._lineas       = parse('lineas',   this._lineas)||[];
+    // Planillas MOD II y MOI: valores por defecto capturados la primera vez; cada plan carga los suyos
+    if(!this._defMod2){ this._defMod2=JSON.stringify(this._lineas_mod2); this._defMoi=JSON.stringify(this._lineas_moi); }
+    this._lineas_mod2  = parse('lineas_mod2', null) || JSON.parse(this._defMod2);
+    this._lineas_moi   = parse('lineas_moi',  null) || JSON.parse(this._defMoi);
     this._vols         = parse('vols',     {})||{};
     this._vols_exp     = parse('vols_exp', {})||{};
     this._cap_sem      = parse('cap_sem',  {})||{};
@@ -12484,6 +12488,8 @@ const PptoAnual = {
       const filas=[
         { fila_id:'params',       valor:JSON.stringify(this._params||{}) },
         { fila_id:'lineas',       valor:JSON.stringify(this._lineas||[]) },
+        { fila_id:'lineas_mod2',  valor:JSON.stringify(this._lineas_mod2||[]) },
+        { fila_id:'lineas_moi',   valor:JSON.stringify(this._lineas_moi||[]) },
         { fila_id:'vols',         valor:JSON.stringify(this._vols||{}) },
         { fila_id:'vols_exp',     valor:JSON.stringify(this._vols_exp||{}) },
         { fila_id:'cap_sem',      valor:JSON.stringify(this._cap_sem||{}) },
@@ -16290,21 +16296,33 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
         body:D.estRows.map(r=>[(r[3]?'    ':'')+T(r[0]), usd(r[1]), D.TV>0?(r[1]/D.TV*100).toFixed(1)+'%':'—']),
         styles:{fontSize:7,cellPadding:0.9,lineColor:[235,235,235],lineWidth:{bottom:0.1}},
         headStyles:{fillColor:[26,58,26],textColor:255,fontStyle:'bold'},
+        bodyStyles:{fillColor:[255,255,255]}, alternateRowStyles:{fillColor:[255,255,255]},
         columnStyles:{0:{cellWidth:44},1:{halign:'right',cellWidth:25},2:{halign:'right',cellWidth:19}},
         didParseCell:d=>{ if(d.section==='head'&&d.column.index>0) d.cell.styles.halign='right';
           if(d.section==='body'){ const r=D.estRows[d.row.index]; if(!r[3]) d.cell.styles.fontStyle='bold'; if(d.column.index===1) d.cell.styles.textColor=hex(r[2]); } }
       });
-      const fit=(id,x,y,w,h,title)=>{
+      // Re-dibuja el gráfico en un canvas oculto con la proporción de su recuadro (evita gráficos chicos u ovalados)
+      const chartImg=(idx,pxW,pxH,big)=>{
+        const src=(this._dashCharts||[])[idx]; if(!src) return null;
+        const cv=document.createElement('canvas'); cv.width=pxW; cv.height=pxH;
+        const o=src.config.options||{};
+        const fnt=n=>({size:n});
+        const opts=Object.assign({},o,{responsive:false,animation:false,devicePixelRatio:1,maintainAspectRatio:false});
+        if(o.plugins&&o.plugins.legend) opts.plugins=Object.assign({},o.plugins,{legend:Object.assign({},o.plugins.legend,{labels:Object.assign({},o.plugins.legend.labels,{font:fnt(big),boxWidth:big})})});
+        if(o.scales){ opts.scales={}; Object.keys(o.scales).forEach(k=>{ opts.scales[k]=Object.assign({},o.scales[k],{ticks:Object.assign({},o.scales[k].ticks,{font:fnt(big-1)})}); }); }
+        const tmp=new Chart(cv,{type:src.config.type,data:src.config.data,options:opts});
+        const url=cv.toDataURL('image/png'); tmp.destroy(); return url;
+      };
+      const fit=(idx,x,y,w,h,title)=>{
         doc.setFillColor(255); doc.setDrawColor(224,224,224); doc.roundedRect(x,y,w,h,1.5,1.5,'FD');
         doc.setTextColor(26,58,26); doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.text(T(title),x+3,y+4.5);
-        const cv=document.getElementById(id); if(!cv||!cv.width) return;
-        const ar=cv.width/cv.height, bw=w-4, bh=h-8;
-        let iw=bw, ih=iw/ar; if(ih>bh){ ih=bh; iw=ih*ar; }
-        doc.addImage(cv.toDataURL('image/png'),'PNG',x+2+(bw-iw)/2,y+7,iw,ih);
+        const bw=w-4, bh=h-8;
+        const url=chartImg(idx,Math.round(bw*12),Math.round(bh*12),24); if(!url) return;
+        doc.addImage(url,'PNG',x+2,y+7,bw,bh);
       };
       const hRow=62;
-      fit('dash-chart-lineas',101,y2,92,hRow,'Evolución Mensual — Resultados');
-      fit('dash-chart-margs',196,y2,91,hRow,'Márgenes Mensuales ($)');
+      fit(0,101,y2,92,hRow,'Evolución Mensual — Resultados');
+      fit(2,196,y2,91,hRow,'Márgenes Mensuales ($)');
       // Fila 3: tabla P&L mensual
       const y3=y2+hRow+3;
       const n=D.ML_active.length;
@@ -16323,8 +16341,8 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
       const y4=doc.lastAutoTable.finalY+3, h4=Math.max(20,200-y4);
       doc.setFillColor(255); doc.setDrawColor(224,224,224); doc.roundedRect(10,y4,277,h4,1.5,1.5,'FD');
       doc.setTextColor(26,58,26); doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.text('Composición del Costo Total',13,y4+4.5);
-      const cv=document.getElementById('dash-chart-donut'); const ds=Math.min(h4-8,40);
-      if(cv&&cv.width) doc.addImage(cv.toDataURL('image/png'),'PNG',14,y4+6.5,ds,ds);
+      const ds=Math.min(h4-8,40);
+      { const u=chartImg(1,480,480,20); if(u) doc.addImage(u,'PNG',14,y4+6.5,ds,ds); }
       D.donutRows.forEach((r,i)=>{
         const yy=y4+10+i*Math.min(6.5,(h4-12)/5), xx=14+ds+8;
         doc.setFillColor(...hex(r[2])); doc.rect(xx,yy-2.4,3,3,'F');
