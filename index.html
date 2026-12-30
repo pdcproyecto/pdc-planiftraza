@@ -14719,8 +14719,26 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
   },
   // Grupos CD cuya tasa $/kg se aplica sobre kg de materia prima (el resto: kg exportables)
   _CD_GRUPOS_MP:['energia','agua','combustibles'],
+  // Base de kg del ratio $/kg de un grupo: 'mp' (materia prima) o 'exp' (exportable). Por defecto: energía/agua/combustibles = mp, resto = exp
+  _cdBase(grupo){
+    const b=this._ppto_mensual&&this._ppto_mensual._cd_base&&this._ppto_mensual._cd_base[grupo];
+    if(b==='mp'||b==='exp') return b;
+    return this._CD_GRUPOS_MP.includes(grupo)?'mp':'exp';
+  },
+  _setCDBase(grupo,v){
+    const pm=this._ppto_mensual; if(!pm) return;
+    if(!pm._cd_base) pm._cd_base={};
+    pm._cd_base[grupo]=(v==='mp')?'mp':'exp';
+  },
+  _cdBaseSel(grupo){
+    const b=this._cdBase(grupo);
+    return `<select onchange="PptoAnual._setCDBase('${grupo}',this.value);PptoAnual._renderPptoMensual()" title="Kilos sobre los que se aplica el ratio $/kg"
+      style="margin-left:8px;font-size:9px;padding:1px 3px;border:1px solid #81c784;border-radius:3px;background:#fff;color:#1b5e20;font-weight:600">
+      <option value="exp"${b==='exp'?' selected':''}>Base: kg exportable</option>
+      <option value="mp"${b==='mp'?' selected':''}>Base: kg materia prima</option></select>`;
+  },
   _kgBaseCDGrupo(grupo, kgExp){
-    return this._CD_GRUPOS_MP.includes(grupo) ? this._getMensKgMPPorCultivo() : kgExp;
+    return this._cdBase(grupo)==='mp' ? this._getMensKgMPPorCultivo() : kgExp;
   },
 
   // Calcula costo mensual de un grupo CD (sum per cultivo + general)
@@ -15201,7 +15219,7 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
     // Bloque completo de un grupo CD $/kg (sub-filas por cultivo + general [+ base])
     const cdGrupoRows=(numLabel,nombreGrupo,grupo,hasBase=false)=>{
       const vals=this._getCDGrupoMes(grupo,kgPorCultivo);
-      let html=grpHdr(numLabel+' '+nombreGrupo,vals);
+      let html=grpHdr(numLabel+' '+nombreGrupo+this._cdBaseSel(grupo),vals);
       if(hasBase) html+=baseRow(grupo);
       const kgG=this._kgBaseCDGrupo(grupo,kgPorCultivo);
       const totKgG=Array.from({length:12},(_,m)=>cultivos.reduce((a,c)=>a+((kgG[c]||Z)[m]||0),0));
@@ -15217,7 +15235,7 @@ ${renderTable(`Venta Proyectada — ${this._anio}`,'💲',ve,v=>`$${f0(v)} USD`,
         <option value="ratio"${modo==='ratio'?' selected':''}>Por ratio ($/kg)</option>
         <option value="monto"${modo==='monto'?' selected':''}>Monto por mes</option></select>`;
       const vals=this._getCDGrupoMes(grupo,kgPorCultivo);
-      let html=grpHdr(numLabel+' '+nombreGrupo+sel,vals);
+      let html=grpHdr(numLabel+' '+nombreGrupo+sel+(modo==='ratio'?this._cdBaseSel(grupo):''),vals);
       if(modo==='monto'){
         const mo=this._cdMontosObj(grupo);
         // Una fila editable por cultivo + una "General (sin asignar a cultivo)"
@@ -18905,7 +18923,7 @@ const InformeUNLib = {
       const venta = r.kg_exp * tar;
       const mod = r.mod_plan + r.mod_alim + r.mod_trans;
       const mats = {}; let matTot = 0;
-      this._GRUPOS_MAT.forEach(([g]) => { const v = r.kg_exp * this._rate(rates, g, un); mats[g] = v; matTot += v; });
+      this._GRUPOS_MAT.forEach(([g]) => { const kgB = (rr.base && rr.base[g] === 'mp') ? r.kg_proc : r.kg_exp; const v = kgB * this._rate(rates, g, un); mats[g] = v; matTot += v; });
       return { venta, mod, mats, matTot, aporte: venta - mod - matTot };
     };
     const mensual = {};
@@ -19359,7 +19377,7 @@ const CostosInformeUN = {
         montos = pm._cd_montos.alquiler;
         if (Array.isArray(montos)) montos = { _general: montos };
       }
-      return { rates: pm && pm._cd_rates ? pm._cd_rates : null, alqMontos: montos, name: act.descripcion || act.plan_id };
+      return { rates: pm && pm._cd_rates ? pm._cd_rates : null, base: pm && pm._cd_base ? pm._cd_base : null, alqMontos: montos, name: act.descripcion || act.plan_id };
     } catch (e) { return { rates: null, alqMontos: null, name: '' }; }
   },
 

@@ -3927,7 +3927,7 @@ const InformeUNLib = {
       const venta = r.kg_exp * tar;
       const mod = r.mod_plan + r.mod_alim + r.mod_trans;
       const mats = {}; let matTot = 0;
-      this._GRUPOS_MAT.forEach(([g]) => { const v = r.kg_exp * this._rate(rates, g, un); mats[g] = v; matTot += v; });
+      this._GRUPOS_MAT.forEach(([g]) => { const kgB = (rr.base && rr.base[g] === 'mp') ? r.kg_proc : r.kg_exp; const v = kgB * this._rate(rates, g, un); mats[g] = v; matTot += v; });
       return { venta, mod, mats, matTot, aporte: venta - mod - matTot };
     };
     const mensual = {};
@@ -4370,7 +4370,7 @@ const VisorUN = {
       const j = await res.json(); if (tok !== this._tok) return;
       if (!j.ok) throw new Error(j.error || 'Error');
       if (j.data.desde !== desde) throw new Error('el servidor aún no tiene el filtro de fechas (publicar la nueva versión del backend)');
-      InformeUNLib._compute(j.data, { rates: j.data.rates || null, alqMontos: j.data.alqMontos || null, name: j.data.fcName || '' }, anio, mes, desde, hasta);
+      InformeUNLib._compute(j.data, { rates: j.data.rates || null, base: j.data.base || null, alqMontos: j.data.alqMontos || null, name: j.data.fcName || '' }, anio, mes, desde, hasta);
       this._R = InformeUNLib._res; this._draw();
       ld.style.display = 'none'; ct.style.display = '';
     } catch (e) { ld.textContent = 'Error al cargar: ' + e.message; }
